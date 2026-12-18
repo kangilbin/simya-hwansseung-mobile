@@ -136,11 +136,11 @@ export function RouteSearchScreen() {
   const hasSaving = best !== undefined && best.saved > 0;
 
   return (
-    <ScrollView
-      style={styles.root}
+    <View style={styles.root}>
+      <ScrollView
+      style={styles.scroll}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xxl }]}
       keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="automatic"
     >
       <View style={styles.topbar}>
         <Text style={styles.brand}>심야환승</Text>
@@ -174,7 +174,7 @@ export function RouteSearchScreen() {
         </Animated.View>
       ) : null}
 
-      <PressableScale onPress={search} style={[styles.search, ready ? null : styles.searchOff]} pressedScale={0.98} accessibilityLabel="경로 찾기">
+      <PressableScale onPress={search} style={styles.search} disabled={!ready || loading} pressedScale={0.98} accessibilityLabel="경로 찾기">
         {loading ? <ActivityIndicator color={color.inkInverse} /> : <Text style={styles.searchText}>경로 찾기</Text>}
       </PressableScale>
 
@@ -218,7 +218,10 @@ export function RouteSearchScreen() {
           <Text style={styles.clear}>저장한 정보 지우기</Text>
         </PressableScale>
       ) : null}
-    </ScrollView>
+      </ScrollView>
+      {/* 스크롤된 내용이 상태바(시계·배터리) 뒤로 겹쳐 보이지 않도록 상단 안전영역을 가린다 */}
+      <View pointerEvents="none" style={[styles.statusCover, { height: insets.top }]} />
+    </View>
   );
 }
 
@@ -286,6 +289,8 @@ function RecentRow({ recent, onPick }: { recent: Recent; onPick: (r: Recent) => 
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.paper },
+  scroll: { flex: 1 },
+  statusCover: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: color.paper },
   content: { paddingHorizontal: space.lg },
   topbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   brand: { ...type.body, color: color.ink },
@@ -305,7 +310,6 @@ const styles = StyleSheet.create({
   recents: { marginTop: space.xl },
   clear: { ...type.small, color: color.mute, textAlign: 'center', marginTop: space.xl, paddingVertical: space.md },
   search: { marginTop: space.lg, height: 56, borderRadius: 28, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center' },
-  searchOff: { opacity: 0.35 },
   searchText: { ...type.body, color: color.inkInverse },
   error: { ...type.small, color: color.sub, marginTop: space.md },
   results: { marginTop: space.xxl },
