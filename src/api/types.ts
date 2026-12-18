@@ -1,0 +1,34 @@
+export type Place = { name: string; lat: number; lng: number };
+export type PlaceHit = Place & { address: string; source: 'landmark' | 'stop' | 'osm' };
+
+export type BusLeg = {
+  route_name: string;
+  board: string;
+  alight: string;
+  direction: string;
+  alight_note: string;
+  stops: number;
+  minutes: number;
+  fare: number;
+  wait_minutes: number;
+  walk_m: number;
+};
+
+export type TaxiLeg = {
+  from_name: string;
+  distance_m: number;
+  minutes: number;
+  fare: number;
+  deeplink: string;
+};
+
+export type RouteOption = {
+  kind: 'taxi' | 'bus_taxi';
+  total_fare: number;
+  total_minutes: number;
+  saved: number;
+  bus: BusLeg | null;
+  taxi: TaxiLeg;
+};
+
+export type SearchResponse = { options: RouteOption[]; night_surcharge: number; bus_in_service: boolean };
