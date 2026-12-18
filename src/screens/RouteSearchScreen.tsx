@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Keyboard, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { reportFare, searchRoutes } from '../api/client';
+import { searchRoutes } from '../api/client';
 import { formatWon } from '../api/format';
 import { searchPlaces } from '../api/places';
 import type { Place, PlaceHit, RouteOption, SearchResponse } from '../api/types';
@@ -131,21 +131,6 @@ export function RouteSearchScreen() {
     Linking.openURL(o.taxi.deeplink).catch(() => Linking.openURL('https://t.kakao.com'));
   }, []);
 
-  const reportTaxiFare = useCallback(
-    async (o: RouteOption, actual: number) => {
-      if (!dest) throw new Error('도착지를 알 수 없어요');
-      await reportFare({
-        origin_lat: o.taxi.from_lat,
-        origin_lng: o.taxi.from_lng,
-        dest_lat: dest.lat,
-        dest_lng: dest.lng,
-        estimated_fare: o.taxi.fare,
-        actual_fare: actual,
-      });
-    },
-    [dest],
-  );
-
   const best = result?.options[0];
   const taxiOnly = result?.options.find((o) => o.kind === 'taxi');
   const hasSaving = best !== undefined && best.saved > 0;
@@ -221,7 +206,7 @@ export function RouteSearchScreen() {
           )}
           <View style={styles.list}>
             {result.options.map((o, i) => (
-              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} onReportFare={reportTaxiFare} />
+              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} />
             ))}
           </View>
           <Text style={styles.foot}>요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.</Text>
