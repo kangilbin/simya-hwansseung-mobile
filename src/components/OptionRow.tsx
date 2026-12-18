@@ -4,12 +4,14 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { formatMinutes, formatWon } from '../api/format';
 import type { RouteOption } from '../api/types';
 import { color, font, hairline, space, type } from '../design/tokens';
+import { FareReport } from './FareReport';
 import { PressableScale } from './PressableScale';
 
 type Props = {
   option: RouteOption;
   best: boolean;
   onCallTaxi: (o: RouteOption) => void;
+  onReportFare: (o: RouteOption, actual: number) => Promise<void>;
 };
 
 function Step({ title, detail }: { title: string; detail: string }) {
@@ -25,10 +27,11 @@ function Step({ title, detail }: { title: string; detail: string }) {
 }
 
 /** 카드 대신 헤어라인으로만 나눈 한 줄. 탭하면 구간이 펼쳐진다. */
-export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: Props) {
+export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi, onReportFare }: Props) {
   const [open, setOpen] = useState(best);
   const toggle = useCallback(() => setOpen((v) => !v), []);
   const call = useCallback(() => onCallTaxi(option), [onCallTaxi, option]);
+  const report = useCallback((actual: number) => onReportFare(option, actual), [onReportFare, option]);
   const { bus, taxi } = option;
 
   const title = bus ? `${bus.route_name} + 택시` : '택시만 타기';
@@ -77,6 +80,7 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
           <PressableScale onPress={call} style={styles.cta} accessibilityLabel="카카오 T 호출">
             <Text style={styles.ctaText}>카카오 T로 택시 부르기</Text>
           </PressableScale>
+          <FareReport onReport={report} />
         </Animated.View>
       ) : null}
     </Animated.View>

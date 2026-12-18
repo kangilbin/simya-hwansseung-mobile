@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Keyboard, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, Keyboard, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { searchRoutes } from '../api/client';
+import { reportFare, searchRoutes } from '../api/client';
 import { formatWon } from '../api/format';
 import { searchPlaces } from '../api/places';
 import type { Place, PlaceHit, RouteOption, SearchResponse } from '../api/types';
@@ -10,6 +10,7 @@ import { OptionRow } from '../components/OptionRow';
 import { PlaceField } from '../components/PlaceField';
 import { PressableScale } from '../components/PressableScale';
 import { color, hairline, space, type } from '../design/tokens';
+import { type Recent, useSaved } from '../storage/saved';
 
 type Field = 'origin' | 'dest';
 
@@ -22,6 +23,7 @@ function nowLabel() {
 
 export function RouteSearchScreen() {
   const insets = useSafeAreaInsets();
+  const { saved, setHome, setWork, addRecent, clearAll } = useSaved();
   const [originText, setOriginText] = useState('');
   const [destText, setDestText] = useState('');
   const [origin, setOrigin] = useState<Place | null>(null);
@@ -36,10 +38,7 @@ export function RouteSearchScreen() {
 
   // 입력이 멈추면 검색. 이전 요청은 취소해 늦게 온 응답이 덮어쓰지 못하게 한다.
   useEffect(() => {
-    if (query === null) {
-      setSuggestions([]);
-      return;
-    }
+    if (query === null) return; // 포커스가 없으면 제안 목록을 그리지 않는다
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       searchPlaces(query, ctrl.signal)
@@ -80,6 +79,28 @@ export function RouteSearchScreen() {
     [focus],
   );
 
+  const pickSaved = useCallback(
+    (p: Place) => pick({ ...p, address: '', source: 'landmark' }),
+    [pick],
+  );
+  const saveHome = useCallback((p: PlaceHit) => setHome({ name: p.name, lat: p.lat, lng: p.lng }), [setHome]);
+  const saveWork = useCallback((p: PlaceHit) => setWork({ name: p.name, lat: p.lat, lng: p.lng }), [setWork]);
+
+  const applyRecent = useCallback((r: Recent) => {
+    setOrigin(r.origin);
+    setDest(r.dest);
+    setOriginText(r.origin.name);
+    setDestText(r.dest.name);
+    setFocus(null);
+  }, []);
+
+  const confirmClear = useCallback(() => {
+    Alert.alert('저장한 정보 지우기', '집·회사와 최근 검색이 이 폰에서 지워져요.', [
+      { text: '취소', style: 'cancel' },
+      { text: '지우기', style: 'destructive', onPress: clearAll },
+    ]);
+  }, [clearAll]);
+
   const swap = useCallback(() => {
     setOrigin(dest);
     setDest(origin);
@@ -97,17 +118,33 @@ export function RouteSearchScreen() {
     setError(null);
     try {
       setResult(await searchRoutes(origin, dest));
+      addRecent({ origin, dest });
     } catch (e) {
       setResult(null);
       setError(e instanceof Error ? e.message : '경로를 불러오지 못했어요');
     } finally {
       setLoading(false);
     }
-  }, [origin, dest]);
+  }, [origin, dest, addRecent]);
 
   const callTaxi = useCallback((o: RouteOption) => {
     Linking.openURL(o.taxi.deeplink).catch(() => Linking.openURL('https://t.kakao.com'));
   }, []);
+
+  const reportTaxiFare = useCallback(
+    async (o: RouteOption, actual: number) => {
+      if (!dest) throw new Error('도착지를 알 수 없어요');
+      await reportFare({
+        origin_lat: o.taxi.from_lat,
+        origin_lng: o.taxi.from_lng,
+        dest_lat: dest.lat,
+        dest_lng: dest.lng,
+        estimated_fare: o.taxi.fare,
+        actual_fare: actual,
+      });
+    },
+    [dest],
+  );
 
   const best = result?.options[0];
   const taxiOnly = result?.options.find((o) => o.kind === 'taxi');
@@ -140,8 +177,14 @@ export function RouteSearchScreen() {
 
       {focus !== null ? (
         <Animated.View entering={FadeIn.duration(160)}>
+          {query === '' && (saved.home !== null || saved.work !== null) ? (
+            <View>
+              {saved.home !== null ? <SavedRow label="집" place={saved.home} onPick={pickSaved} /> : null}
+              {saved.work !== null ? <SavedRow label="회사" place={saved.work} onPick={pickSaved} /> : null}
+            </View>
+          ) : null}
           {suggestions.map((p) => (
-            <SuggestionRow key={`${p.name}-${p.lat}`} place={p} onPick={pick} />
+            <SuggestionRow key={`${p.name}-${p.lat}`} place={p} onPick={pick} onSaveHome={saveHome} onSaveWork={saveWork} />
           ))}
         </Animated.View>
       ) : null}
@@ -151,6 +194,15 @@ export function RouteSearchScreen() {
       </PressableScale>
 
       {error !== null ? <Text style={styles.error}>{error}</Text> : null}
+
+      {result === null && focus === null && saved.recents.length > 0 ? (
+        <View style={styles.recents}>
+          <Text style={styles.eyebrow}>최근 검색</Text>
+          {saved.recents.slice(0, 5).map((r) => (
+            <RecentRow key={`${r.origin.name}>${r.dest.name}`} recent={r} onPick={applyRecent} />
+          ))}
+        </View>
+      ) : null}
 
       {result !== null && best !== undefined && taxiOnly !== undefined ? (
         <Animated.View entering={FadeInDown.duration(320)} style={styles.results}>
@@ -169,29 +221,79 @@ export function RouteSearchScreen() {
           )}
           <View style={styles.list}>
             {result.options.map((o, i) => (
-              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} />
+              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} onReportFare={reportTaxiFare} />
             ))}
           </View>
           <Text style={styles.foot}>요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.</Text>
         </Animated.View>
       ) : null}
+
+      {saved.home !== null || saved.work !== null || saved.recents.length > 0 ? (
+        <PressableScale onPress={confirmClear} pressedScale={0.97} haptic={false} accessibilityLabel="저장한 정보 지우기">
+          <Text style={styles.clear}>저장한 정보 지우기</Text>
+        </PressableScale>
+      ) : null}
     </ScrollView>
   );
 }
 
-function SuggestionRow({ place, onPick }: { place: PlaceHit; onPick: (p: PlaceHit) => void }) {
+type SuggestionProps = {
+  place: PlaceHit;
+  onPick: (p: PlaceHit) => void;
+  onSaveHome: (p: PlaceHit) => void;
+  onSaveWork: (p: PlaceHit) => void;
+};
+
+const SuggestionRow = memo(function SuggestionRow({ place, onPick, onSaveHome, onSaveWork }: SuggestionProps) {
+  const press = useCallback(() => onPick(place), [onPick, place]);
+  const home = useCallback(() => onSaveHome(place), [onSaveHome, place]);
+  const work = useCallback(() => onSaveWork(place), [onSaveWork, place]);
+  return (
+    <View style={styles.suggestionWrap}>
+      <PressableScale onPress={press} style={styles.suggestionMain} pressedScale={0.99} haptic={false} accessibilityLabel={place.name}>
+        <View style={styles.suggestion}>
+          <Text style={styles.suggestionText} numberOfLines={1}>
+            {place.name}
+          </Text>
+          {place.address ? (
+            <Text style={styles.suggestionSub} numberOfLines={1}>
+              {place.address}
+            </Text>
+          ) : null}
+        </View>
+      </PressableScale>
+      <PressableScale onPress={home} pressedScale={0.92} accessibilityLabel={`${place.name}을 집으로 저장`}>
+        <Text style={styles.saveAction}>집</Text>
+      </PressableScale>
+      <PressableScale onPress={work} pressedScale={0.92} accessibilityLabel={`${place.name}을 회사로 저장`}>
+        <Text style={styles.saveAction}>회사</Text>
+      </PressableScale>
+    </View>
+  );
+});
+
+function SavedRow({ label, place, onPick }: { label: string; place: Place; onPick: (p: Place) => void }) {
   const press = useCallback(() => onPick(place), [onPick, place]);
   return (
-    <PressableScale onPress={press} pressedScale={0.99} haptic={false} accessibilityLabel={place.name}>
-      <View style={styles.suggestion}>
+    <PressableScale onPress={press} pressedScale={0.99} haptic={false} accessibilityLabel={`${label} ${place.name}`}>
+      <View style={styles.savedRow}>
+        <Text style={styles.savedLabel}>{label}</Text>
         <Text style={styles.suggestionText} numberOfLines={1}>
           {place.name}
         </Text>
-        {place.address ? (
-          <Text style={styles.suggestionSub} numberOfLines={1}>
-            {place.address}
-          </Text>
-        ) : null}
+      </View>
+    </PressableScale>
+  );
+}
+
+function RecentRow({ recent, onPick }: { recent: Recent; onPick: (r: Recent) => void }) {
+  const press = useCallback(() => onPick(recent), [onPick, recent]);
+  return (
+    <PressableScale onPress={press} pressedScale={0.99} haptic={false} accessibilityLabel={`${recent.origin.name}에서 ${recent.dest.name}`}>
+      <View style={styles.suggestion}>
+        <Text style={styles.suggestionText} numberOfLines={1}>
+          {recent.origin.name} → {recent.dest.name}
+        </Text>
       </View>
     </PressableScale>
   );
@@ -210,6 +312,13 @@ const styles = StyleSheet.create({
   suggestion: { minHeight: 52, justifyContent: 'center', paddingVertical: space.sm, borderBottomWidth: hairline, borderBottomColor: color.line },
   suggestionText: { ...type.body, color: color.ink },
   suggestionSub: { ...type.small, color: color.mute },
+  suggestionWrap: { flexDirection: 'row', alignItems: 'center' },
+  suggestionMain: { flex: 1 },
+  saveAction: { ...type.small, color: color.mute, paddingHorizontal: space.sm, paddingVertical: space.md },
+  savedRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: hairline, borderBottomColor: color.line },
+  savedLabel: { ...type.label, color: color.saving, width: 44 },
+  recents: { marginTop: space.xl },
+  clear: { ...type.small, color: color.mute, textAlign: 'center', marginTop: space.xl, paddingVertical: space.md },
   search: { marginTop: space.lg, height: 56, borderRadius: 28, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center' },
   searchOff: { opacity: 0.35 },
   searchText: { ...type.body, color: color.inkInverse },

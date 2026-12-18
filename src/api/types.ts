@@ -16,6 +16,8 @@ export type BusLeg = {
 
 export type TaxiLeg = {
   from_name: string;
+  from_lat: number;
+  from_lng: number;
   distance_m: number;
   minutes: number;
   fare: number;
