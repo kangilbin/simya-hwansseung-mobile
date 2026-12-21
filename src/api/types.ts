@@ -35,3 +35,6 @@ export type RouteOption = {
 };
 
 export type SearchResponse = { options: RouteOption[]; night_surcharge: number; bus_in_service: boolean };
+
+/** 추천 / 최소비용 / 최단시간 */
+export type SortMode = 'recommended' | 'cheapest' | 'fastest';

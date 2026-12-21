@@ -5,14 +5,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { searchRoutes } from '../api/client';
 import { formatWon } from '../api/format';
 import { searchPlaces } from '../api/places';
-import type { Place, PlaceHit, RouteOption, SearchResponse } from '../api/types';
+import type { Place, PlaceHit, RouteOption, SearchResponse, SortMode } from '../api/types';
 import { OptionRow } from '../components/OptionRow';
 import { PlaceField } from '../components/PlaceField';
 import { PressableScale } from '../components/PressableScale';
-import { color, hairline, space, type } from '../design/tokens';
+import { color, font, hairline, space, type } from '../design/tokens';
 import { type Recent, useSaved } from '../storage/saved';
 
 type Field = 'origin' | 'dest';
+
+const SORTS: { mode: SortMode; label: string }[] = [
+  { mode: 'recommended', label: '추천' },
+  { mode: 'cheapest', label: '최소비용' },
+  { mode: 'fastest', label: '최단시간' },
+];
 
 function nowLabel() {
   const d = new Date();
@@ -32,6 +38,7 @@ export function RouteSearchScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResponse | null>(null);
+  const [sort, setSort] = useState<SortMode>('recommended');
 
   const [suggestions, setSuggestions] = useState<PlaceHit[]>([]);
   const query = focus === 'origin' ? originText : focus === 'dest' ? destText : null;
@@ -110,14 +117,14 @@ export function RouteSearchScreen() {
 
   const ready = origin !== null && dest !== null;
 
-  const search = useCallback(async () => {
+  const search = useCallback(async (mode: SortMode = sort) => {
     if (!origin || !dest) return;
     Keyboard.dismiss();
     setFocus(null);
     setLoading(true);
     setError(null);
     try {
-      setResult(await searchRoutes(origin, dest));
+      setResult(await searchRoutes(origin, dest, mode));
       addRecent({ origin, dest });
     } catch (e) {
       setResult(null);
@@ -125,13 +132,20 @@ export function RouteSearchScreen() {
     } finally {
       setLoading(false);
     }
-  }, [origin, dest, addRecent]);
+  }, [origin, dest, sort, addRecent]);
+
+  const changeSort = useCallback((mode: SortMode) => {
+    if (mode === sort) return;
+    setSort(mode);
+    search(mode);
+  }, [sort, search]);
 
   const callTaxi = useCallback((o: RouteOption) => {
     Linking.openURL(o.taxi.deeplink).catch(() => Linking.openURL('https://t.kakao.com'));
   }, []);
 
-  const best = result?.options[0];
+  // 절약 문구는 정렬 탭과 상관없이 '가장 많이 아끼는 방법' 기준
+  const best = result?.options.reduce((a, o) => (o.saved > a.saved ? o : a), result.options[0]);
   const taxiOnly = result?.options.find((o) => o.kind === 'taxi');
   const hasSaving = best !== undefined && best.saved > 0;
 
@@ -174,7 +188,7 @@ export function RouteSearchScreen() {
         </Animated.View>
       ) : null}
 
-      <PressableScale onPress={search} style={styles.search} disabled={!ready || loading} pressedScale={0.98} accessibilityLabel="경로 찾기">
+      <PressableScale onPress={() => search()} style={styles.search} disabled={!ready || loading} pressedScale={0.98} accessibilityLabel="경로 찾기">
         {loading ? <ActivityIndicator color={color.inkInverse} /> : <Text style={styles.searchText}>경로 찾기</Text>}
       </PressableScale>
 
@@ -204,6 +218,13 @@ export function RouteSearchScreen() {
           ) : (
             <Text style={styles.hero}>지금은 심야버스{'\n'}운행 시간이 아니에요</Text>
           )}
+          <View style={styles.tabs} accessibilityRole="tablist">
+            {SORTS.map((s) => (
+              <PressableScale key={s.mode} onPress={() => changeSort(s.mode)} pressedScale={0.96} accessibilityLabel={s.label}>
+                <Text style={[styles.tab, sort === s.mode && styles.tabOn]}>{s.label}</Text>
+              </PressableScale>
+            ))}
+          </View>
           <View style={styles.list}>
             {result.options.map((o, i) => (
               <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} />
@@ -316,6 +337,9 @@ const styles = StyleSheet.create({
   eyebrow: { ...type.label, color: color.mute, marginBottom: space.sm },
   hero: { ...type.title, color: color.ink, marginBottom: space.lg },
   heroAccent: { color: color.saving },
+  tabs: { flexDirection: 'row', gap: space.lg, marginBottom: space.md },
+  tab: { ...type.body, color: color.mute, paddingVertical: space.sm },
+  tabOn: { color: color.ink, fontFamily: font.bold },
   list: { borderTopWidth: hairline, borderTopColor: color.line },
   foot: { ...type.small, color: color.mute, marginTop: space.lg },
 });
