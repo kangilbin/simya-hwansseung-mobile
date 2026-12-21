@@ -10,6 +10,7 @@ type Props = {
   option: RouteOption;
   best: boolean;
   onCallTaxi: (o: RouteOption) => void;
+  onOpenMap: (o: RouteOption) => void;
 };
 
 function Step({ title, detail }: { title: string; detail: string }) {
@@ -25,10 +26,11 @@ function Step({ title, detail }: { title: string; detail: string }) {
 }
 
 /** 카드 대신 헤어라인으로만 나눈 한 줄. 탭하면 구간이 펼쳐진다. */
-export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: Props) {
+export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi, onOpenMap }: Props) {
   const [open, setOpen] = useState(best);
   const toggle = useCallback(() => setOpen((v) => !v), []);
   const call = useCallback(() => onCallTaxi(option), [onCallTaxi, option]);
+  const openMap = useCallback(() => onOpenMap(option), [onOpenMap, option]);
   const { bus, taxi } = option;
 
   const walk = taxi.walk === true;
@@ -73,6 +75,9 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
               />
             </>
           ) : null}
+          <PressableScale onPress={openMap} pressedScale={0.97} accessibilityLabel="지도에서 경로 보기">
+            <Text style={styles.mapLink}>지도에서 보기</Text>
+          </PressableScale>
           {walk ? (
             <Step title={`${taxi.from_name}에서 도보 ${taxi.distance_m}m`} detail={`약 ${formatMinutes(taxi.minutes)}`} />
           ) : (
@@ -93,6 +98,7 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
 });
 
 const styles = StyleSheet.create({
+  mapLink: { ...type.small, fontFamily: font.medium, color: color.ink, textDecorationLine: 'underline', minHeight: 44, textAlignVertical: 'center', paddingTop: space.sm },
   wrap: { borderBottomWidth: hairline, borderBottomColor: color.line },
   head: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.lg, minHeight: 72 },
   headText: { flex: 1, paddingRight: space.md },

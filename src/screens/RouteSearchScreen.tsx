@@ -8,6 +8,7 @@ import { searchPlaces } from '../api/places';
 import type { Place, PlaceHit, RouteOption, SearchResponse, SortMode } from '../api/types';
 import { OptionRow } from '../components/OptionRow';
 import { PlaceField } from '../components/PlaceField';
+import { RouteMap } from '../components/RouteMap';
 import { PressableScale } from '../components/PressableScale';
 import { color, font, hairline, space, type } from '../design/tokens';
 import { type Recent, useSaved } from '../storage/saved';
@@ -39,6 +40,8 @@ export function RouteSearchScreen() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [sort, setSort] = useState<SortMode>('recommended');
+  const [mapOption, setMapOption] = useState<RouteOption | null>(null);
+  const closeMap = useCallback(() => setMapOption(null), []);
 
   const [suggestions, setSuggestions] = useState<PlaceHit[]>([]);
   const query = focus === 'origin' ? originText : focus === 'dest' ? destText : null;
@@ -227,7 +230,7 @@ export function RouteSearchScreen() {
           </View>
           <View style={styles.list}>
             {result.options.map((o, i) => (
-              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} />
+              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} onOpenMap={setMapOption} />
             ))}
           </View>
           <Text style={styles.foot}>요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.</Text>
@@ -241,6 +244,7 @@ export function RouteSearchScreen() {
       ) : null}
       </ScrollView>
       {/* 스크롤된 내용이 상태바(시계·배터리) 뒤로 겹쳐 보이지 않도록 상단 안전영역을 가린다 */}
+      <RouteMap option={mapOption} origin={origin} dest={dest} onClose={closeMap} />
       <View pointerEvents="none" style={[styles.statusCover, { height: insets.top }]} />
     </View>
   );

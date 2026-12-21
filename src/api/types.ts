@@ -13,6 +13,12 @@ export type BusLeg = {
   fare: number;
   wait_minutes: number;
   walk_m: number;
+  /** 지도용 좌표 */
+  board_lat: number;
+  board_lng: number;
+  alight_lat: number;
+  alight_lng: number;
+  path: [number, number][];
 };
 
 export type TaxiLeg = {
