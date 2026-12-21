@@ -8,7 +8,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.simya.hwanseung"
+      "bundleIdentifier": "com.simya.hwansseung"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.simya.hwanseung"
+      "package": "com.simya.hwansseung"
     },
     "web": {
       "favicon": "./assets/favicon.png"

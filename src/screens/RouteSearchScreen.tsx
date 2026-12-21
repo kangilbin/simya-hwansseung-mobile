@@ -120,6 +120,7 @@ export function RouteSearchScreen() {
 
   const ready = origin !== null && dest !== null;
 
+
   const search = useCallback(async (mode: SortMode = sort) => {
     if (!origin || !dest) return;
     Keyboard.dismiss();

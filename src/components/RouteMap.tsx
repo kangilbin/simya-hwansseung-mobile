@@ -110,6 +110,7 @@ export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }
             isRotateGesturesEnabled={false}
             isTiltGesturesEnabled={false}
             logoAlign="TopLeft"
+            locale="ko"
           >
             {geo.lines.map((l) => (
               <NaverMapPolylineOverlay key={l.key} coords={l.coords} color={color.ink} width={l.style.width} pattern={l.style.pattern} capType={l.style.capType} />
