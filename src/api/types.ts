@@ -23,6 +23,8 @@ export type TaxiLeg = {
   minutes: number;
   fare: number;
   deeplink: string;
+  /** true 면 택시 없이 도보(목적지 바로 앞에서 내림) */
+  walk?: boolean;
 };
 
 export type RouteOption = {

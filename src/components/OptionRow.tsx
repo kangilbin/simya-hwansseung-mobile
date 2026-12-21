@@ -31,9 +31,12 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
   const call = useCallback(() => onCallTaxi(option), [onCallTaxi, option]);
   const { bus, taxi } = option;
 
-  const title = bus ? `${bus.route_name} + 택시` : '택시만 타기';
+  const walk = taxi.walk === true;
+  const title = bus ? (walk ? bus.route_name : `${bus.route_name} + 택시`) : '택시만 타기';
   const summary = bus
-    ? `${bus.alight}에서 내려 택시 ${formatWon(taxi.fare)}`
+    ? walk
+      ? `${bus.alight}에서 내려 걸어가요`
+      : `${bus.alight}에서 내려 택시 ${formatWon(taxi.fare)}`
     : `${Math.round(taxi.distance_m / 100) / 10}km 직행`;
 
   return (
@@ -70,13 +73,19 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
               />
             </>
           ) : null}
-          <Step
-            title={`${taxi.from_name}에서 택시`}
-            detail={`${Math.round(taxi.distance_m / 100) / 10}km · 약 ${formatMinutes(taxi.minutes)} · ${formatWon(taxi.fare)}`}
-          />
-          <PressableScale onPress={call} style={styles.cta} accessibilityLabel="카카오 T 호출">
-            <Text style={styles.ctaText}>카카오 T로 택시 부르기</Text>
-          </PressableScale>
+          {walk ? (
+            <Step title={`${taxi.from_name}에서 도보 ${taxi.distance_m}m`} detail={`약 ${formatMinutes(taxi.minutes)}`} />
+          ) : (
+            <>
+              <Step
+                title={`${taxi.from_name}에서 택시`}
+                detail={`${Math.round(taxi.distance_m / 100) / 10}km · 약 ${formatMinutes(taxi.minutes)} · ${formatWon(taxi.fare)}`}
+              />
+              <PressableScale onPress={call} style={styles.cta} accessibilityLabel="카카오 T 호출">
+                <Text style={styles.ctaText}>카카오 T로 택시 부르기</Text>
+              </PressableScale>
+            </>
+          )}
         </Animated.View>
       ) : null}
     </Animated.View>
