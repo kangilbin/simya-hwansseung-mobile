@@ -66,7 +66,7 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi }: P
               />
               <Step
                 title={`${bus.route_name}${bus.direction ? ` ${bus.direction} 방면` : ''} ${bus.stops}정거장`}
-                detail={`${bus.alight} 하차 · ${formatMinutes(bus.minutes)} · ${formatWon(bus.fare)}${bus.alight_note ? `\n${bus.alight_note}` : ''}`}
+                detail={`${bus.alight} 하차 · ${formatMinutes(bus.minutes)} · ${formatWon(bus.fare)}${bus.alight_note ? `\n${bus.alight_note}` : ''}${bus.also_routes.length ? `\n같은 곳에 서는 ${bus.also_routes.join('·')}도 있어요` : ''}`}
               />
             </>
           ) : null}

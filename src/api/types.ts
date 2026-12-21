@@ -7,6 +7,7 @@ export type BusLeg = {
   alight: string;
   direction: string;
   alight_note: string;
+  also_routes: string[];
   stops: number;
   minutes: number;
   fare: number;
