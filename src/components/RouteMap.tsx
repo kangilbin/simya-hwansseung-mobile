@@ -1,6 +1,6 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { memo, useMemo } from 'react';
 import { Modal, StyleSheet, Text, View } from 'react-native';
-import MapView, { type LatLng, Marker, Polyline } from 'react-native-maps';
+import { NaverMapMarkerOverlay, NaverMapPolylineOverlay, NaverMapView } from '@mj-studio/react-native-naver-map';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatMinutes, formatWon } from '../api/format';
 import type { Place, RouteOption } from '../api/types';
@@ -14,8 +14,10 @@ type Props = {
   onClose: () => void;
 };
 
+type LatLng = { latitude: number; longitude: number };
 type Pin = { key: string; at: LatLng; label: string; kind: 'start' | 'board' | 'alight' | 'end' };
 
+const DOT = 14;
 const ll = (lat: number, lng: number): LatLng => ({ latitude: lat, longitude: lng });
 
 /** 두 지점 사이 대략적인 거리(m). 라벨 겹침 판단용이라 근사로 충분하다. */
@@ -38,34 +40,36 @@ function mergeNearby(pins: Pin[], meters = 350): Pin[] {
 }
 
 /** 선 모양으로 수단을 구분한다(색만으로 구분하지 않음): 대중교통 = 굵은 실선, 택시 = 굵은 점선, 도보 = 가는 점선 */
-const LINE = {
-  transit: { strokeWidth: 5, lineCap: 'round' as const },
-  taxi: { strokeWidth: 5, lineDashPattern: [12, 9] },
-  walk: { strokeWidth: 3, lineDashPattern: [2, 7], lineCap: 'round' as const },
+type LineStyle = { width: number; pattern?: number[]; capType: 'Round' | 'Butt' };
+const LINE: Record<'transit' | 'taxi' | 'walk', LineStyle> = {
+  transit: { width: 5, capType: 'Round' },
+  taxi: { width: 5, pattern: [14, 10], capType: 'Butt' },
+  walk: { width: 3, pattern: [2, 8], capType: 'Round' },
 };
 
-function Tag({ label, below = false }: { label: string; below?: boolean }) {
-  return (
-    <View style={[styles.tag, below && styles.tagBelow]}>
-      <Text style={styles.tagText}>{label}</Text>
-    </View>
-  );
+/** 경로 전체가 한 화면에 들어오는 영역. 아래 요약 패널이 가리는 만큼 남쪽을 더 넓힌다. */
+function regionFor(points: LatLng[]) {
+  const lats = points.map((p) => p.latitude);
+  const lngs = points.map((p) => p.longitude);
+  const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+  const dLat = Math.max(maxLat - minLat, 0.004);
+  const dLng = Math.max(maxLng - minLng, 0.004);
+  return {
+    latitude: minLat - dLat * 0.45,
+    longitude: minLng - dLng * 0.18,
+    latitudeDelta: dLat * 1.65,
+    longitudeDelta: dLng * 1.36,
+  };
 }
 
-function PinView({ pin }: { pin: Pin }) {
-  return (
-    <View style={styles.pin} accessible accessibilityLabel={pin.label}>
-      {pin.kind !== 'end' ? <Tag label={pin.label} /> : null}
-      <View style={[styles.dot, pin.kind === 'start' && styles.dotHollow, pin.kind === 'alight' && styles.dotSquare, pin.kind === 'end' && styles.dotEnd]} />
-      {/* 도착 라벨은 점 아래에 둬서 바로 위의 하차 라벨과 겹치지 않게 한다 */}
-      {pin.kind === 'end' ? <Tag label={pin.label} below /> : null}
-    </View>
-  );
+/** 마커 모양(색이 아니라 모양으로 구분): 출발 = 속 빈 원, 승차 = 원, 하차 = 사각형, 도착 = 큰 사각형 */
+function Shape({ kind }: { kind: Pin['kind'] }) {
+  return <View style={[styles.dot, kind === 'start' && styles.dotHollow, kind === 'alight' && styles.dotSquare, kind === 'end' && styles.dotEnd]} />;
 }
 
 export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }: Props) {
   const insets = useSafeAreaInsets();
-  const ref = useRef<MapView>(null);
 
   const geo = useMemo(() => {
     if (!option || !origin || !dest) return null;
@@ -73,7 +77,7 @@ export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }
     const start = ll(origin.lat, origin.lng);
     const end = ll(dest.lat, dest.lng);
     const pins: Pin[] = [{ key: 's', at: start, label: '출발', kind: 'start' }];
-    const lines: { key: string; coords: LatLng[]; style: object }[] = [];
+    const lines: { key: string; coords: LatLng[]; style: LineStyle }[] = [];
     if (bus) {
       const board = ll(bus.board_lat, bus.board_lng);
       const alight = ll(bus.alight_lat, bus.alight_lng);
@@ -87,16 +91,8 @@ export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }
     }
     pins.push({ key: 'e', at: end, label: '도착', kind: 'end' });
     const merged = mergeNearby(pins);
-    return { pins: merged, lines, all: merged.map((p) => p.at).concat(lines.flatMap((l) => l.coords)) };
+    return { pins: merged, lines, region: regionFor(merged.map((p) => p.at).concat(lines.flatMap((l) => l.coords))) };
   }, [option, origin, dest]);
-
-  const fit = useCallback(() => {
-    if (!geo) return;
-    ref.current?.fitToCoordinates(geo.all, {
-      edgePadding: { top: insets.top + 72, right: 56, bottom: insets.bottom + 168, left: 56 },
-      animated: false,
-    });
-  }, [geo, insets.top, insets.bottom]);
 
   const title = option?.bus ? (option.taxi.walk ? option.bus.route_name : `${option.bus.route_name} + 택시`) : '택시만 타기';
 
@@ -104,26 +100,37 @@ export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }
     <Modal visible={option !== null} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
       {geo && option ? (
         <View style={styles.root}>
-          <MapView
-            ref={ref}
+          <NaverMapView
             style={StyleSheet.absoluteFill}
-            onMapReady={fit}
-            onLayout={fit}
-            userInterfaceStyle="light"
-            showsPointsOfInterests={false}
-            toolbarEnabled={false}
-            rotateEnabled={false}
-            pitchEnabled={false}
+            initialRegion={geo.region}
+            isShowCompass={false}
+            isShowScaleBar={false}
+            isShowZoomControls={false}
+            isShowLocationButton={false}
+            isRotateGesturesEnabled={false}
+            isTiltGesturesEnabled={false}
+            logoAlign="TopLeft"
           >
             {geo.lines.map((l) => (
-              <Polyline key={l.key} coordinates={l.coords} strokeColor={color.ink} {...l.style} />
+              <NaverMapPolylineOverlay key={l.key} coords={l.coords} color={color.ink} width={l.style.width} pattern={l.style.pattern} capType={l.style.capType} />
             ))}
             {geo.pins.map((p) => (
-              <Marker key={p.key} coordinate={p.at} anchor={{ x: 0.5, y: p.kind === 'end' ? 0 : 1 }} tracksViewChanges={false}>
-                <PinView pin={p} />
-              </Marker>
+              <NaverMapMarkerOverlay
+                key={p.key}
+                latitude={p.at.latitude}
+                longitude={p.at.longitude}
+                width={p.kind === 'end' ? DOT + 6 : DOT}
+                height={p.kind === 'end' ? DOT + 6 : DOT}
+                anchor={{ x: 0.5, y: 0.5 }}
+                caption={{ text: p.label, textSize: 13, color: color.ink, haloColor: color.paper, align: p.kind === 'end' ? 'Bottom' : 'Top' }}
+                isHideCollidedCaptions={false}
+                isHideCollidedMarkers={false}
+                isForceShowIcon
+              >
+                <Shape kind={p.kind} />
+              </NaverMapMarkerOverlay>
             ))}
-          </MapView>
+          </NaverMapView>
 
           <View style={[styles.sheet, { paddingBottom: insets.bottom + space.md }]}>
             <View style={styles.sheetRow}>
@@ -152,13 +159,8 @@ export const RouteMap = memo(function RouteMap({ option, origin, dest, onClose }
   );
 });
 
-const DOT = 14;
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.paper },
-  pin: { alignItems: 'center' },
-  tag: { backgroundColor: color.paper, borderColor: color.ink, borderWidth: hairline, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, marginBottom: 3 },
-  tagBelow: { marginBottom: 0, marginTop: 3 },
-  tagText: { ...type.label, color: color.ink, letterSpacing: 0 },
   dot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: color.ink, borderWidth: 2, borderColor: color.paper },
   dotHollow: { backgroundColor: color.paper, borderColor: color.ink },
   dotSquare: { borderRadius: 3 },
