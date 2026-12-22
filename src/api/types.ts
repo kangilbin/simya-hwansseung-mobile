@@ -2,6 +2,8 @@ export type Place = { name: string; lat: number; lng: number };
 export type PlaceHit = Place & { address: string; source: 'landmark' | 'stop' | 'naver' | 'address' | 'osm' };
 
 export type BusLeg = {
+  /** 지하철이면 'subway'(없으면 버스) */
+  mode?: 'bus' | 'subway';
   route_name: string;
   board: string;
   alight: string;
@@ -18,6 +20,10 @@ export type BusLeg = {
   alight_lat: number;
   alight_lng: number;
   path: [number, number][];
+  /** 승차~하차 정류장(순서대로). 안내 화면의 경유 목록 */
+  stop_list: { name: string; lat: number; lng: number }[];
+  /** 같은 승차·하차 정류장을 지나는 다른 운행 중 버스 번호 */
+  alt_routes: string[];
 };
 
 export type TaxiLeg = {
@@ -46,6 +52,8 @@ export type RouteOption = {
   total_minutes: number;
   saved: number;
   bus: BusLeg | null;
+  /** 환승해서 타는 두 번째 대중교통(없으면 환승 없음). walk_m 은 환승 도보 거리 */
+  bus2?: BusLeg | null;
   taxi: TaxiLeg;
 };
 

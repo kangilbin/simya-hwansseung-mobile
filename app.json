@@ -26,6 +26,12 @@
     "plugins": [
       "expo-font",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "현재 위치를 출발지로 쓰고, 지도에 내 위치를 표시하는 데 사용해요."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",

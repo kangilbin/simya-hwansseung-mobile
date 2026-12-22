@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { color, hairline, type } from '../design/tokens';
+import { LocateButton } from './LocateButton';
 
 type Props = {
   label: string;
@@ -9,6 +10,9 @@ type Props = {
   focused: boolean;
   onChangeText: (t: string) => void;
   onFocus: () => void;
+  /** 있으면 입력줄 끝에 현위치 버튼을 둔다 */
+  onLocate?: () => void;
+  locating?: boolean;
 };
 
 /** 박스 없이 밑줄 하나로 구분하는 입력줄 */
@@ -19,6 +23,8 @@ export const PlaceField = memo(function PlaceField({
   focused,
   onChangeText,
   onFocus,
+  onLocate,
+  locating = false,
 }: Props) {
   return (
     <View style={[styles.row, focused ? styles.rowFocused : null]}>
@@ -35,6 +41,7 @@ export const PlaceField = memo(function PlaceField({
         returnKeyType="search"
         accessibilityLabel={label}
       />
+      {onLocate ? <LocateButton onPress={onLocate} loading={locating} label="현재 위치를 출발지로" /> : null}
     </View>
   );
 });

@@ -39,6 +39,8 @@ export function useSaved() {
 
   const setHome = useCallback((p: Place) => update((s) => ({ ...s, home: p })), [update]);
   const setWork = useCallback((p: Place) => update((s) => ({ ...s, work: p })), [update]);
+  const clearHome = useCallback(() => update((s) => ({ ...s, home: null })), [update]);
+  const clearWork = useCallback(() => update((s) => ({ ...s, work: null })), [update]);
   const addRecent = useCallback(
     (r: Recent) =>
       update((s) => ({ ...s, recents: [r, ...s.recents.filter((x) => !sameRecent(x, r))].slice(0, MAX_RECENTS) })),
@@ -46,5 +48,5 @@ export function useSaved() {
   );
   const clearAll = useCallback(() => update(() => EMPTY), [update]);
 
-  return { saved, setHome, setWork, addRecent, clearAll };
+  return { saved, setHome, setWork, clearHome, clearWork, addRecent, clearAll };
 }

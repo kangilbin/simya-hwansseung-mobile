@@ -9,10 +9,19 @@ export const color = {
   inkInverse: '#F6F5F1',
 } as const;
 
+/** 경로 구간 색. 지도 선과 안내 배지에 함께 쓰며, 선 모양(실선·점선)으로도 구분한다. */
+export const route = {
+  bus: '#1F5FD6',
+  taxi: '#C2410C',
+  walk: '#3F434B',
+} as const;
+
 export const font = {
   regular: 'NotoSansKR_400Regular',
   medium: 'NotoSansKR_500Medium',
   bold: 'NotoSansKR_700Bold',
+  /** 앱 이름 같은 로고 글자에만 쓴다 */
+  brand: 'BlackHanSans_400Regular',
 } as const;
 
 export const space = { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 } as const;

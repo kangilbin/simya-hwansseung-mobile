@@ -1,0 +1,514 @@
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import {
+  NaverMapMarkerOverlay,
+  NaverMapPolylineOverlay,
+  NaverMapView,
+  type NaverMapViewRef,
+} from '@mj-studio/react-native-naver-map';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatMinutes, formatWon } from '../api/format';
+import { tagLabel } from '../api/tags';
+import type { BusLeg, Place, RouteOption } from '../api/types';
+import { color, font, hairline, route, space, type } from '../design/tokens';
+import { LocateButton } from './LocateButton';
+import { TAB_HEIGHT } from './TabBar';
+import { MyLocationMarker, useMyLocation } from './MyLocation';
+
+type Props = {
+  options: RouteOption[];
+  nightSurcharge: number;
+  origin: Place;
+  dest: Place;
+  onCallTaxi: (o: RouteOption) => void;
+};
+
+type LatLng = { latitude: number; longitude: number };
+type Mode = 'bus' | 'taxi' | 'walk';
+type Pin = { key: string; at: LatLng; label: string; kind: 'start' | 'board' | 'alight' | 'end' };
+type Line = { key: string; coords: LatLng[]; mode: Mode };
+type Focus = { at: LatLng; label: string };
+
+const DOT = 14;
+const ll = (lat: number, lng: number): LatLng => ({ latitude: lat, longitude: lng });
+
+/** 선 모양으로도 수단을 구분한다(색만으로 구분하지 않음): 버스 = 실선, 택시 = 긴 점선, 도보 = 짧은 점선 */
+const PEEK = 150;   // 접힌 시트가 보이는 높이(손잡이 + 옵션 탭)
+const LINE: Record<Mode, { width: number; pattern?: number[]; capType: 'Round' | 'Butt' }> = {
+  bus: { width: 7, capType: 'Round' },
+  taxi: { width: 7, pattern: [14, 10], capType: 'Butt' },
+  walk: { width: 8, pattern: [8, 9], capType: 'Round' },
+};
+const MODE_LABEL: Record<Mode, string> = { bus: '버스', taxi: '택시', walk: '도보' };
+
+const approxMeters = (a: LatLng, b: LatLng) =>
+  Math.hypot((a.latitude - b.latitude) * 111_000, (a.longitude - b.longitude) * 88_000);
+
+/** 가까운 지점의 라벨이 서로 가리지 않도록 하나로 합친다 */
+function mergeNearby(pins: Pin[], meters = 350): Pin[] {
+  const out: Pin[] = [];
+  for (const p of pins) {
+    const prev = out[out.length - 1];
+    if (prev && approxMeters(prev.at, p.at) < meters) {
+      const kind = p.kind === 'end' || prev.kind === 'end' ? 'end' : prev.kind;
+      out[out.length - 1] = { key: `${prev.key}${p.key}`, at: p.at, label: `${prev.label} · ${p.label}`, kind };
+    } else {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function regionFor(points: LatLng[]) {
+  const lats = points.map((p) => p.latitude);
+  const lngs = points.map((p) => p.longitude);
+  const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+  const dLat = Math.max(maxLat - minLat, 0.004);
+  const dLng = Math.max(maxLng - minLng, 0.004);
+  // 지도 라이브러리의 Region 은 중심이 아니라 남서쪽 모서리 + 크기다. 아래·좌우 15%, 위는 검색 바에 가려지지 않게 30% 여백을 둔다.
+  return {
+    latitude: minLat - dLat * 0.15,
+    longitude: minLng - dLng * 0.15,
+    latitudeDelta: dLat * 1.45,
+    longitudeDelta: dLng * 1.3,
+  };
+}
+
+/** 옵션 하나를 지도에 그릴 선·마커로 바꾼다. 택시 구간은 실제 도로 경로가 있으면 그것을 쓴다. */
+function geoFor(option: RouteOption, origin: Place, dest: Place) {
+  const { bus, bus2, taxi } = option;
+  const start = ll(origin.lat, origin.lng);
+  const end = ll(dest.lat, dest.lng);
+  const pins: Pin[] = [{ key: 's', at: start, label: '출발', kind: 'start' }];
+  const lines: Line[] = [];
+  const taxiCoords = (from: LatLng) => (taxi.path && taxi.path.length > 1 ? taxi.path.map(([la, lo]) => ll(la, lo)) : [from, end]);
+  if (bus) {
+    const board = ll(bus.board_lat, bus.board_lng);
+    lines.push({ key: 'w1', coords: [start, board], mode: 'walk' });
+    lines.push({ key: 'bus', coords: bus.path.map(([la, lo]) => ll(la, lo)), mode: 'bus' });
+    pins.push({ key: 'b', at: board, label: `${bus.route_name} 승차`, kind: 'board' });
+    let last = bus;
+    if (bus2) {
+      const mid = ll(bus.alight_lat, bus.alight_lng);
+      const board2 = ll(bus2.board_lat, bus2.board_lng);
+      lines.push({ key: 'w2', coords: [mid, board2], mode: 'walk' });
+      lines.push({ key: 'bus2', coords: bus2.path.map(([la, lo]) => ll(la, lo)), mode: 'bus' });
+      pins.push({ key: 'm', at: mid, label: `환승 · ${bus2.route_name}`, kind: 'board' });
+      pins.push({ key: 'b2', at: board2, label: `${bus2.route_name} 승차`, kind: 'board' });
+      last = bus2;
+    }
+    const alight = ll(last.alight_lat, last.alight_lng);
+    lines.push({ key: 'last', coords: taxi.walk ? [alight, end] : taxiCoords(alight), mode: taxi.walk ? 'walk' : 'taxi' });
+    pins.push({ key: 'a', at: alight, label: taxi.walk ? '하차' : '하차 · 택시', kind: 'alight' });
+  } else {
+    lines.push({ key: 'taxi', coords: taxiCoords(start), mode: 'taxi' });
+  }
+  pins.push({ key: 'e', at: end, label: '도착', kind: 'end' });
+  const all = lines.flatMap((l) => l.coords);
+  return { pins: mergeNearby(pins), lines, region: regionFor(all) };
+}
+
+function Shape({ kind }: { kind: Pin['kind'] }) {
+  return <View style={[styles.dot, kind === 'start' && styles.dotHollow, kind === 'alight' && styles.dotSquare, kind === 'end' && styles.dotEnd]} />;
+}
+
+/** 안내 목록의 한 줄. 누르면 지도가 그 위치로 움직인다. */
+const Stop = memo(function Stop({
+  title, sub, at, mode, strong, onFocus, last,
+}: {
+  title: string; sub?: string; at: LatLng; mode: Mode; strong?: boolean; last?: boolean;
+  onFocus: (at: LatLng, label: string) => void;
+}) {
+  const press = useCallback(() => onFocus(at, title), [onFocus, at, title]);
+  return (
+    <Pressable onPress={press} style={({ pressed }) => [styles.stop, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${title} 위치 보기`}>
+      <View style={styles.rail}>
+        <View style={[styles.railDot, strong && styles.railDotStrong, { borderColor: route[mode] }]} />
+        {last ? null : <View style={[styles.railLine, { backgroundColor: route[mode] }]} />}
+      </View>
+      <View style={styles.stopBody}>
+        <Text style={[styles.stopTitle, strong && styles.stopTitleStrong]}>{title}</Text>
+        {sub ? <Text style={styles.stopSub}>{sub}</Text> : null}
+      </View>
+    </Pressable>
+  );
+});
+
+/** 구간(걷기·버스·택시) 설명. 왼쪽 선 색이 수단 색이다. */
+function Leg({ mode, children, badge }: { mode: Mode; badge: string; children?: React.ReactNode }) {
+  return (
+    <View style={styles.leg}>
+      <View style={styles.rail}>
+        <View style={[styles.railLine, styles.railLineFull, { backgroundColor: route[mode] }]} />
+      </View>
+      <View style={styles.legBody}>
+        <View style={[styles.badge, { backgroundColor: route[mode] }]}>
+          <Text style={styles.badgeText}>{badge}</Text>
+        </View>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+export const RouteResult = memo(function RouteResult({ options, nightSurcharge, origin, dest, onCallTaxi }: Props) {
+  const insets = useSafeAreaInsets();
+  const { height: winH } = useWindowDimensions();
+  // 지도 탭 영역의 높이(화면 - 하단 탭). 시트는 이 안에서 세 단계로 멈춘다: 접힘 / 중간 / 펼침
+  const areaH = winH - TAB_HEIGHT - insets.bottom;
+  const full = Math.round(areaH * 0.88);
+  const peek = PEEK;
+  const mid = Math.round(areaH * 0.5);
+  const snaps = [full - peek, full - mid, 0];   // 시트 translateY: 접힘, 중간, 펼침
+  const y = useSharedValue(full - mid);
+  const startY = useSharedValue(0);
+  const idx = useSharedValue(1);   // 현재 단계(0 접힘, 1 중간, 2 펼침)
+  const mapRef = useRef<NaverMapViewRef>(null);
+  const [sel, setSel] = useState(0);
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const [expanded, setExpanded] = useState(false);   // 시트가 끝까지 펼쳐졌는가
+  const me = useMyLocation(mapRef);
+
+  const geos = useMemo(() => options.map((o) => geoFor(o, origin, dest)), [options, origin, dest]);
+  const option = options[sel] ?? options[0];
+  const geo = geos[sel] ?? geos[0];
+  const [initialRegion] = useState(() => geos[0].region);
+  const { bus, bus2, taxi } = option;
+  const lastBus = bus2 ?? bus;
+  const walkOnly = taxi.walk === true;
+
+  const snapTo = (i: number) => {
+    idx.set(i);
+    setExpanded(i === 2);
+    y.set(withTiming(snaps[i], { duration: 240 }));
+  };
+  const cycle = () => snapTo((idx.get() + 1) % 3);
+  const expand = () => snapTo(Math.min(2, idx.get() + 1));
+  const collapse = () => snapTo(Math.max(0, idx.get() - 1));
+
+  // 시트를 끄는 제스처. 손잡이·옵션 탭은 항상, 목록 부분은 시트가 끝까지 펼쳐지기 전까지만 끌린다
+  // (펼쳐진 뒤에는 목록 부분의 세로 드래그가 스크롤이 된다).
+  const makeDrag = (enabled: boolean) =>
+    Gesture.Pan()
+      .enabled(enabled)
+      .onStart(() => {
+        startY.set(y.get());
+      })
+      .onUpdate((e) => {
+        y.set(Math.min(Math.max(startY.get() + e.translationY, 0), full - peek));
+      })
+      .onEnd((e) => {
+        // 손을 뗀 위치에 속도를 더해 가장 가까운 단계로 붙인다
+        const projected = y.get() + e.velocityY * 0.12;
+        let best = 0;
+        let dist = Infinity;
+        for (let i = 0; i < 3; i++) {
+          const d = Math.abs(projected - (i === 0 ? full - peek : i === 1 ? full - mid : 0));
+          if (d < dist) {
+            dist = d;
+            best = i;
+          }
+        }
+        y.set(withTiming(best === 0 ? full - peek : best === 1 ? full - mid : 0, { duration: 220 }));
+        idx.set(best);
+        scheduleOnRN(setExpanded, best === 2);
+      });
+  const headDrag = makeDrag(true);
+  const bodyDrag = makeDrag(!expanded);
+
+  const sheetAnim = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
+  const locateAnim = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
+
+  const choose = (i: number) => {
+    setSel(i);
+    setFocus(null);
+    mapRef.current?.animateRegionTo({ ...geos[i].region, duration: 350 });
+  };
+
+  const focusOn = (at: LatLng, label: string) => {
+    setFocus({ at, label });
+    mapRef.current?.animateCameraTo({ ...at, zoom: 16, duration: 350 });
+  };
+  // 지도 크기가 정해진 뒤에 전체 경로가 한 화면에 들어오도록 다시 맞춘다
+  const onMapReady = () => {
+    mapRef.current?.animateRegionTo({ ...geos[0].region, duration: 0 });
+  };
+  const fitAll = () => {
+    setFocus(null);
+    mapRef.current?.animateRegionTo({ ...geo.region, duration: 350 });
+  };
+  const call = () => onCallTaxi(option);
+
+  const start = ll(origin.lat, origin.lng);
+  const end = ll(dest.lat, dest.lng);
+
+  return (
+    <Animated.View entering={FadeIn.duration(180)} style={styles.root}>
+        <NaverMapView
+          ref={mapRef}
+          style={StyleSheet.absoluteFill}
+          mapPadding={{ bottom: mid }}
+          initialRegion={initialRegion}
+          onInitialized={onMapReady}
+          isShowCompass={false}
+          isShowScaleBar={false}
+          isShowZoomControls={false}
+          isShowLocationButton={false}
+          isRotateGesturesEnabled={false}
+          isTiltGesturesEnabled={false}
+          logoAlign="TopLeft"
+          locale="ko"
+        >
+          {geo.lines.map((l) => (
+            <NaverMapPolylineOverlay
+              key={`${sel}-${l.key}`}
+              coords={l.coords}
+              color={route[l.mode]}
+              width={LINE[l.mode].width}
+              pattern={LINE[l.mode].pattern}
+              capType={LINE[l.mode].capType}
+            />
+          ))}
+          {geo.pins.map((p) => (
+            <NaverMapMarkerOverlay
+              key={`${sel}-${p.key}`}
+              latitude={p.at.latitude}
+              longitude={p.at.longitude}
+              width={p.kind === 'end' ? DOT + 6 : DOT}
+              height={p.kind === 'end' ? DOT + 6 : DOT}
+              anchor={{ x: 0.5, y: 0.5 }}
+              caption={{ text: p.label, textSize: 13, color: color.ink, haloColor: color.paper, align: p.kind === 'end' ? 'Bottom' : 'Top' }}
+              isHideCollidedCaptions={false}
+              isHideCollidedMarkers={false}
+              isForceShowIcon
+            >
+              <Shape kind={p.kind} />
+            </NaverMapMarkerOverlay>
+          ))}
+          {me.fix ? <MyLocationMarker fix={me.fix} /> : null}
+          {focus ? (
+            <NaverMapMarkerOverlay
+              key={`focus-${focus.at.latitude}-${focus.at.longitude}`}
+              latitude={focus.at.latitude}
+              longitude={focus.at.longitude}
+              width={DOT + 8}
+              height={DOT + 8}
+              anchor={{ x: 0.5, y: 0.5 }}
+              caption={{ text: focus.label, textSize: 14, color: color.ink, haloColor: color.paper, align: 'Top' }}
+              isHideCollidedCaptions={false}
+              isHideCollidedMarkers={false}
+              isForceShowIcon
+            >
+              <View style={styles.focusDot} />
+            </NaverMapMarkerOverlay>
+          ) : null}
+        </NaverMapView>
+
+        <Pressable
+          onPress={fitAll}
+          style={({ pressed }) => [styles.fit, { top: insets.top + space.sm }, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="전체 경로 보기"
+        >
+          <Text style={styles.fitText}>전체 경로</Text>
+        </Pressable>
+
+        <Animated.View style={[styles.locateWrap, { bottom: full + space.md }, locateAnim]}>
+          <LocateButton floating onPress={me.press} loading={me.loading} active={me.fix !== null} label="내 위치 보기" />
+        </Animated.View>
+
+      <Animated.View style={[styles.sheet, { height: full }, sheetAnim]}>
+        <GestureDetector gesture={headDrag}>
+          <View>
+            <Pressable
+              onPress={cycle}
+              style={styles.handleHit}
+              accessibilityRole="adjustable"
+              accessibilityLabel="상세 안내 높이"
+              accessibilityActions={[{ name: 'increment', label: '더 크게' }, { name: 'decrement', label: '더 작게' }]}
+              onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'increment' ? expand() : collapse())}
+            >
+              <View style={styles.handle} />
+            </Pressable>
+        <View style={styles.segments} accessibilityRole="tablist">
+          {options.map((o, i) => {
+            const on = i === sel;
+            const label = o.taxi.walk && !o.bus ? '도보' : tagLabel(o.tags) || (o.bus ? o.bus.route_name : '택시만');
+            return (
+              <Pressable
+                key={`${o.kind}-${i}`}
+                style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && styles.pressed]}
+                onPress={() => choose(i)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${label} ${formatWon(o.total_fare)} ${formatMinutes(o.total_minutes)}`}
+              >
+                <Text style={[styles.segLabel, on && styles.segLabelOn]}>{label}</Text>
+                <Text style={[styles.segPrice, !on && styles.segMuted]}>{formatWon(o.total_fare)}</Text>
+                <Text style={[styles.segTime, !on && styles.segMuted]}>{formatMinutes(o.total_minutes)}</Text>
+                {o.saved > 0 ? <Text style={styles.segSaving}>{formatWon(o.saved)} 아껴요</Text> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+          </View>
+        </GestureDetector>
+
+        <GestureDetector gesture={bodyDrag}>
+        <View style={styles.steps}>
+        <ScrollView key={sel} scrollEnabled={expanded} contentContainerStyle={{ paddingBottom: space.lg }} showsVerticalScrollIndicator={false}>
+          <Stop title={origin.name || '출발'} sub="출발" at={start} mode={bus || walkOnly ? 'walk' : 'taxi'} strong onFocus={focusOn} />
+
+          {bus ? (
+            <>
+              <Leg mode="walk" badge={MODE_LABEL.walk}>
+                <Text style={styles.legText}>{bus.board}까지 {bus.walk_m}m</Text>
+              </Leg>
+              <TransitBlock leg={bus} onFocus={focusOn} />
+              {bus2 ? (
+                <>
+                  <Stop title={bus.alight} sub={`${bus.route_name} 하차 · 환승`} at={ll(bus.alight_lat, bus.alight_lng)} mode="walk" strong onFocus={focusOn} />
+                  <Leg mode="walk" badge={MODE_LABEL.walk}>
+                    <Text style={styles.legText}>환승 · {bus2.board}까지 {bus2.walk_m}m</Text>
+                  </Leg>
+                  <TransitBlock leg={bus2} onFocus={focusOn} />
+                </>
+              ) : null}
+              {lastBus ? (
+                <Stop
+                  title={lastBus.alight}
+                  sub={`${lastBus.route_name} 하차${lastBus.alight_note ? ` · ${lastBus.alight_note}` : ''}`}
+                  at={ll(lastBus.alight_lat, lastBus.alight_lng)}
+                  mode={walkOnly ? 'walk' : 'taxi'}
+                  strong
+                  onFocus={focusOn}
+                />
+              ) : null}
+              {walkOnly ? (
+                <Leg mode="walk" badge={MODE_LABEL.walk}>
+                  <Text style={styles.legText}>
+                    {taxi.distance_m}m · 약 {formatMinutes(taxi.minutes)}
+                  </Text>
+                </Leg>
+              ) : (
+                <TaxiLeg option={option} onCall={call} />
+              )}
+            </>
+          ) : (
+            <TaxiLeg option={option} onCall={call} />
+          )}
+          <Stop title={dest.name || '도착'} sub="도착" at={end} mode="taxi" strong last onFocus={focusOn} />
+          <Text style={styles.foot}>
+            {nightSurcharge > 1 ? `심야 할증 ${Math.round((nightSurcharge - 1) * 100)}% 적용 · ` : ''}요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.
+          </Text>
+        </ScrollView>
+        </View>
+        </GestureDetector>
+      </Animated.View>
+    </Animated.View>
+  );
+});
+
+function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, label: string) => void }) {
+  const [showStops, setShowStops] = useState(false);
+  return (
+    <>
+      <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" strong onFocus={onFocus} />
+      <Leg mode="bus" badge={`${leg.mode === 'subway' ? '지하철' : MODE_LABEL.bus} ${leg.route_name}`}>
+        <Text style={styles.legText}>
+          {leg.stops}개 정류장 · {formatMinutes(leg.minutes)} · 배차 평균 {leg.wait_minutes}분 대기
+        </Text>
+        {leg.alt_routes.length > 0 ? (
+          <View style={styles.alts} accessibilityLabel={`같은 구간 다른 버스 ${leg.alt_routes.join(', ')}`}>
+            <Text style={styles.altLabel}>같은 구간 다른 버스</Text>
+            {leg.alt_routes.map((n) => (
+              <View key={n} style={styles.altChip}>
+                <Text style={styles.altChipText}>{n}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {leg.stop_list.length > 2 ? (
+          <Pressable onPress={() => setShowStops((v) => !v)} style={({ pressed }) => [styles.toggle, pressed && styles.pressed]} accessibilityRole="button" accessibilityState={{ expanded: showStops }}>
+            <Text style={styles.toggleText}>{showStops ? '경유 정류장 접기' : '경유 정류장 보기'}</Text>
+          </Pressable>
+        ) : null}
+      </Leg>
+      {showStops
+        ? leg.stop_list.slice(1, -1).map((s, i) => <Stop key={`${i}-${s.name}`} title={s.name} at={ll(s.lat, s.lng)} mode="bus" onFocus={onFocus} />)
+        : null}
+    </>
+  );
+}
+
+function TaxiLeg({ option, onCall }: { option: RouteOption; onCall: () => void }) {
+  const { taxi } = option;
+  return (
+    <Leg mode="taxi" badge={`${MODE_LABEL.taxi} ${formatWon(taxi.fare)}`}>
+      <Text style={styles.legText}>
+        {Math.round(taxi.distance_m / 100) / 10}km · 약 {formatMinutes(taxi.minutes)}
+      </Text>
+      <Pressable onPress={onCall} style={({ pressed }) => [styles.cta, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="카카오 T 호출">
+        <Text style={styles.ctaText}>카카오 T로 택시 부르기</Text>
+      </Pressable>
+    </Leg>
+  );
+}
+
+const RAIL = 28;
+const styles = StyleSheet.create({
+  root: { ...StyleSheet.absoluteFill, zIndex: 20, elevation: 20, backgroundColor: color.paper },
+  dot: { width: DOT, height: DOT, borderRadius: DOT / 2, backgroundColor: color.ink, borderWidth: 2, borderColor: color.paper },
+  dotHollow: { backgroundColor: color.paper, borderColor: color.ink },
+  dotSquare: { borderRadius: 3 },
+  dotEnd: { width: DOT + 6, height: DOT + 6, borderRadius: 3 },
+  focusDot: { width: DOT + 8, height: DOT + 8, borderRadius: (DOT + 8) / 2, backgroundColor: color.paper, borderWidth: 4, borderColor: color.ink },
+  fit: { position: 'absolute', right: space.md, minHeight: 44, borderRadius: 22, backgroundColor: color.paper, borderWidth: hairline, borderColor: color.line, paddingHorizontal: space.md, alignItems: 'center', justifyContent: 'center' },
+  fitText: { ...type.small, fontFamily: font.medium, color: color.ink },
+  locateWrap: { position: 'absolute', right: space.md },
+  handleHit: { height: 28, alignItems: 'center', justifyContent: 'center' },
+  handle: { width: 44, height: 5, borderRadius: 3, backgroundColor: color.line },
+  pressed: { opacity: 0.6 },
+
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: color.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: hairline, borderTopColor: color.line, paddingHorizontal: space.lg, elevation: 8, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 8, shadowOffset: { width: 0, height: -2 } },
+  segments: { flexDirection: 'row', gap: space.lg },
+  segment: { flex: 1, minHeight: 44, paddingTop: space.sm, paddingBottom: space.xs, borderTopWidth: 1, borderTopColor: color.line },
+  segmentOn: { borderTopWidth: 3, borderTopColor: color.ink },
+  segLabel: { ...type.small, fontFamily: font.medium, color: color.mute },
+  segLabelOn: { fontFamily: font.bold, color: color.ink },
+  segPrice: { ...type.price, color: color.ink },
+  segTime: { ...type.small, color: color.sub },
+  segMuted: { color: color.mute },
+  segSaving: { ...type.small, fontFamily: font.medium, color: color.saving },
+  steps: { flex: 1, marginTop: space.sm },
+
+  stop: { flexDirection: 'row', minHeight: 44, paddingVertical: space.xs },
+  rail: { width: RAIL, alignItems: 'center' },
+  railDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 3, backgroundColor: color.paper, marginTop: 5, zIndex: 1 },
+  railDotStrong: { width: 16, height: 16, borderRadius: 8, borderWidth: 4, marginTop: 4 },
+  railLine: { position: 'absolute', top: 22, bottom: -8, width: 4, borderRadius: 2 },
+  railLineFull: { top: 0, bottom: 0 },
+  stopBody: { flex: 1, paddingBottom: space.xs },
+  stopTitle: { ...type.small, fontSize: 15, lineHeight: 22, color: color.ink },
+  stopTitleStrong: { fontFamily: font.bold },
+  stopSub: { ...type.small, color: color.sub },
+
+  leg: { flexDirection: 'row', minHeight: 44 },
+  legBody: { flex: 1, paddingVertical: space.sm, paddingBottom: space.md, alignItems: 'flex-start' },
+  badge: { borderRadius: 6, paddingHorizontal: space.sm, paddingVertical: 2 },
+  badgeText: { ...type.label, color: color.inkInverse },
+  legText: { ...type.small, color: color.sub, marginTop: space.xs },
+  alts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs, marginTop: space.sm },
+  altLabel: { ...type.small, color: color.mute, marginRight: space.xs },
+  altChip: { borderRadius: 6, borderWidth: 1, borderColor: route.bus, paddingHorizontal: space.sm, paddingVertical: 1 },
+  altChipText: { ...type.label, color: route.bus },
+  toggle: { minHeight: 44, justifyContent: 'center' },
+  toggleText: { ...type.small, fontFamily: font.medium, color: color.ink, textDecorationLine: 'underline' },
+  cta: { marginTop: space.sm, minHeight: 48, alignSelf: 'stretch', borderRadius: 24, borderWidth: hairline, borderColor: color.ink, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { ...type.body, color: color.ink },
+  foot: { ...type.small, color: color.mute, marginTop: space.md },
+});
