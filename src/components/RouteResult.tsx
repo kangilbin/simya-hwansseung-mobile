@@ -490,10 +490,10 @@ function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, show
         }
       >
         <Text style={styles.legText}>
-          {leg.stops}개 정류장 · {formatMinutes(leg.minutes)} · 배차 평균 {leg.wait_minutes}분 대기
+          {leg.stops}개 정류장 · {formatMinutes(leg.minutes)}{leg.interval_min ? ` · 배차 간격 약 ${leg.interval_min}분` : ''}
         </Text>
         <View style={styles.arrivalRow}>
-          {secs.length === 0 ? <Text style={styles.arrival}>{fallbackText(leg, later)}</Text> : <View />}
+          {secs.length === 0 && fallbackText(leg, later) ? <Text style={styles.arrival}>{fallbackText(leg, later)}</Text> : <View />}
           <Pressable
             onPress={() => setShowTable(true)}
             style={({ pressed }) => [styles.tableBtn, pressed && styles.pressed]}

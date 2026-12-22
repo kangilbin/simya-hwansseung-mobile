@@ -12,7 +12,6 @@ export type BusLeg = {
   stops: number;
   minutes: number;
   fare: number;
-  wait_minutes: number;
   walk_m: number;
   /** 지도용 좌표 */
   board_lat: number;

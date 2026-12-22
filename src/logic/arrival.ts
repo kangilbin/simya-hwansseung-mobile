@@ -26,7 +26,7 @@ export function countdownSecs(leg: BusLeg, later: boolean, polled: Polled | null
   return [];
 }
 
-/** 카운트다운이 없을 때 쓰는 한 줄(운행 종료·시간표 시각·배차 간격). */
+/** 카운트다운이 없을 때 쓰는 한 줄(운행 종료·시간표 시각·막차). 없으면 빈 문자열. */
 export function fallbackText(leg: BusLeg, later = false): string {
   if (leg.live && !later) return leg.live_note || '도착 정보 없음';
   if (leg.schedule_kind === 'timetable') {
@@ -34,5 +34,5 @@ export function fallbackText(leg: BusLeg, later = false): string {
     if (!next) return '오늘 운행이 끝났어요';
     return `환승 후 다음 ${leg.mode === 'subway' ? '열차' : '버스'} ${next}`;
   }
-  return `배차 약 ${leg.interval_min ?? '-'}분 간격${leg.last_time ? ` · 막차 ${leg.last_time}` : ''}`;
+  return leg.last_time ? `막차 ${leg.last_time}` : '';   // 배차 간격은 위 줄에 이미 나온다
 }

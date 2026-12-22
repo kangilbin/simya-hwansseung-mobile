@@ -2,7 +2,7 @@ import type { BusLeg } from '../api/types';
 import { countdownSecs, etaLabel, fallbackText, hhmmToMin } from './arrival';
 
 const leg = (over: Partial<BusLeg> = {}): BusLeg =>
-  ({ route_name: '2호선', mode: 'subway', board: '역', alight: '끝', stops: 3, minutes: 5, fare: 1550, wait_minutes: 2, walk_m: 100,
+  ({ route_name: '2호선', mode: 'subway', board: '역', alight: '끝', stops: 3, minutes: 5, fare: 1550, walk_m: 100,
     board_lat: 0, board_lng: 0, alight_lat: 0, alight_lng: 0, path: [], stop_list: [], alt_routes: [], direction: '', alight_note: '', ...over }) as BusLeg;
 
 describe('etaLabel', () => {
@@ -44,7 +44,10 @@ describe('countdownSecs', () => {
 describe('fallbackText', () => {
   it('실시간인데 차가 없으면 안내 문구', () => expect(fallbackText(leg({ mode: 'bus', live: true, live_note: '운행종료' }))).toBe('운행종료'));
   it('환승 후 열차는 시각', () => expect(fallbackText(leg({ schedule_kind: 'timetable', next_times: ['23:38'] }))).toBe('환승 후 다음 열차 23:38'));
-  it('환승 후 버스는 실시간이어도 배차 간격 문구', () => expect(fallbackText(leg({ mode: 'bus', live: true, live_note: '', interval_min: 6, last_time: '00:50' }), true)).toBe('배차 약 6분 간격 · 막차 00:50'));
+  it('환승 후 버스는 실시간이어도 막차 문구', () => expect(fallbackText(leg({ mode: 'bus', live: true, live_note: '', interval_min: 6, last_time: '00:50' }), true)).toBe('막차 00:50'));
   it('시간표가 끝났으면', () => expect(fallbackText(leg({ schedule_kind: 'timetable', next_times: [] }))).toBe('오늘 운행이 끝났어요'));
-  it('배차 간격과 막차', () => expect(fallbackText(leg({ mode: 'bus', interval_min: 11, last_time: '00:58' }))).toBe('배차 약 11분 간격 · 막차 00:58'));
+  it('시간표·실시간이 없으면 막차만(배차 간격은 위 줄에 나온다)', () => {
+    expect(fallbackText(leg({ mode: 'bus', interval_min: 11, last_time: '00:58' }))).toBe('막차 00:58');
+    expect(fallbackText(leg({ mode: 'bus', interval_min: 11 }))).toBe('');
+  });
 });
