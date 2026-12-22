@@ -1,5 +1,5 @@
 export type Place = { name: string; lat: number; lng: number };
-export type PlaceHit = Place & { address: string; source: 'landmark' | 'stop' | 'osm' };
+export type PlaceHit = Place & { address: string; source: 'landmark' | 'stop' | 'naver' | 'address' | 'osm' };
 
 export type BusLeg = {
   route_name: string;
