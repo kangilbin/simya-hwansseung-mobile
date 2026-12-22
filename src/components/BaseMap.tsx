@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { NaverMapView, type NaverMapViewRef } from '@mj-studio/react-native-naver-map';
 import { space } from '../design/tokens';
 import { LocateButton } from './LocateButton';
+import { BASE_MAP_PROPS } from './mapProps';
 import { MyLocationMarker, useMyLocation } from './MyLocation';
 
 /** 경로를 찾기 전의 지도 탭: 서울 중심의 빈 지도 */
@@ -15,14 +16,7 @@ export const BaseMap = memo(function BaseMap() {
         ref={mapRef}
         style={StyleSheet.absoluteFill}
         initialRegion={{ latitude: 37.46, longitude: 126.88, latitudeDelta: 0.2, longitudeDelta: 0.22 }}
-        isShowCompass={false}
-        isShowScaleBar={false}
-        isShowZoomControls={false}
-        isShowLocationButton={false}
-        isRotateGesturesEnabled={false}
-        isTiltGesturesEnabled={false}
-        logoAlign="TopLeft"
-        locale="ko"
+        {...BASE_MAP_PROPS}
       >
         {me.fix ? <MyLocationMarker fix={me.fix} /> : null}
       </NaverMapView>

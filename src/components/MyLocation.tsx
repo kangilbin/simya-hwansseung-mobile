@@ -21,24 +21,29 @@ export function useMyLocation(mapRef: React.RefObject<NaverMapViewRef | null>) {
   const [loading, setLoading] = useState(false);
   const stop = useRef<(() => void) | null>(null);
   const latest = useRef<Fix | null>(null);
+  const mounted = useRef(true);
 
   const follow = useCallback(async (first: Fix) => {
     latest.current = first;
     setFix(first);
-    stop.current = (await watchFix((f) => {
+    const unsubscribe = (await watchFix((f) => {
       latest.current = f;
       setFix(f);
     }).catch(() => null)) ?? null;
+    if (mounted.current) stop.current = unsubscribe;
+    else unsubscribe?.();   // 기다리는 사이 화면이 닫혔으면 구독이 남지 않게 바로 끊는다
   }, []);
 
   // 지도 탭이 열리면, 이미 권한을 허용한 경우 바로 내 위치를 표시한다(처음이라면 버튼을 눌러야 권한을 묻는다)
   useEffect(() => {
     let alive = true;
+    mounted.current = true;
     getFixIfAllowed().then((f) => {
       if (alive && f && !latest.current) follow(f);
     });
     return () => {
       alive = false;
+      mounted.current = false;
       stop.current?.();
     };
   }, [follow]);

@@ -4,11 +4,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { color, hairline } from '../design/tokens';
 
-/** 지도 앱에서 흔히 쓰는 '내 위치' 아이콘(머티리얼 my-location: 원 + 중심점 + 네 방향 눈금). */
-export function LocateIcon({ size = 26, tint = color.ink }: { size?: number; tint?: string }) {
-  return <MaterialIcons name="my-location" size={size} color={tint} accessible={false} />;
-}
-
+/** 아이콘은 지도 앱에서 흔히 쓰는 '내 위치'(머티리얼 my-location: 원 + 중심점 + 네 방향 눈금). */
 type Props = {
   onPress: () => void;
   label: string;
@@ -21,6 +17,7 @@ type Props = {
 };
 
 export const LocateButton = memo(function LocateButton({ onPress, label, active = false, loading = false, floating = false, style }: Props) {
+  const tint = floating && active ? color.inkInverse : color.ink;
   return (
     <Pressable
       onPress={onPress}
@@ -30,7 +27,7 @@ export const LocateButton = memo(function LocateButton({ onPress, label, active 
       accessibilityLabel={label}
       hitSlop={4}
     >
-      {loading ? <ActivityIndicator color={floating && active ? color.inkInverse : color.ink} /> : <LocateIcon tint={floating && active ? color.inkInverse : color.ink} />}
+      {loading ? <ActivityIndicator color={tint} /> : <MaterialIcons name="my-location" size={26} color={tint} accessible={false} />}
     </Pressable>
   );
 });

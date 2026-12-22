@@ -1,3 +1,4 @@
+import { MaterialIcons } from '@expo/vector-icons';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -15,7 +16,9 @@ import { tagLabel } from '../api/tags';
 import type { BusLeg, Place, RouteOption } from '../api/types';
 import { color, font, hairline, route, space, type } from '../design/tokens';
 import { LocateButton } from './LocateButton';
+import { BASE_MAP_PROPS } from './mapProps';
 import { TAB_HEIGHT } from './TabBar';
+import { onColor, transitColor } from '../design/lineColors';
 import { MyLocationMarker, useMyLocation } from './MyLocation';
 
 type Props = {
@@ -28,15 +31,19 @@ type Props = {
 
 type LatLng = { latitude: number; longitude: number };
 type Mode = 'bus' | 'taxi' | 'walk';
+type IconName = React.ComponentProps<typeof MaterialIcons>['name'];
 type Pin = { key: string; at: LatLng; label: string; kind: 'start' | 'board' | 'alight' | 'end' };
-type Line = { key: string; coords: LatLng[]; mode: Mode };
+type Line = { key: string; coords: LatLng[]; mode: Mode; tint: string };
 type Focus = { at: LatLng; label: string };
 
 const DOT = 14;
+const MODE_ICON = 20;   // 구간 배지 왼쪽에 따로 놓는 수단 아이콘(걷기·버스·지하철·택시). 배지 안에 넣지 않는다
+const tintOf = (leg: BusLeg) => transitColor(leg.mode, leg.route_name);   // 지하철은 호선 색, 버스는 기본 파랑
 const ll = (lat: number, lng: number): LatLng => ({ latitude: lat, longitude: lng });
+const toLatLngs = (path: [number, number][]) => path.map(([la, lo]) => ll(la, lo));
 
-/** 선 모양으로도 수단을 구분한다(색만으로 구분하지 않음): 버스 = 실선, 택시 = 긴 점선, 도보 = 짧은 점선 */
 const PEEK = 150;   // 접힌 시트가 보이는 높이(손잡이 + 옵션 탭)
+/** 선 모양으로도 수단을 구분한다(색만으로 구분하지 않음): 버스 = 실선, 택시 = 긴 점선, 도보 = 짧은 점선 */
 const LINE: Record<Mode, { width: number; pattern?: number[]; capType: 'Round' | 'Butt' }> = {
   bus: { width: 7, capType: 'Round' },
   taxi: { width: 7, pattern: [14, 10], capType: 'Butt' },
@@ -85,27 +92,27 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
   const end = ll(dest.lat, dest.lng);
   const pins: Pin[] = [{ key: 's', at: start, label: '출발', kind: 'start' }];
   const lines: Line[] = [];
-  const taxiCoords = (from: LatLng) => (taxi.path && taxi.path.length > 1 ? taxi.path.map(([la, lo]) => ll(la, lo)) : [from, end]);
+  const taxiCoords = (from: LatLng) => (taxi.path && taxi.path.length > 1 ? toLatLngs(taxi.path) : [from, end]);
   if (bus) {
     const board = ll(bus.board_lat, bus.board_lng);
-    lines.push({ key: 'w1', coords: [start, board], mode: 'walk' });
-    lines.push({ key: 'bus', coords: bus.path.map(([la, lo]) => ll(la, lo)), mode: 'bus' });
+    lines.push({ key: 'w1', coords: [start, board], mode: 'walk', tint: route.walk });
+    lines.push({ key: 'bus', coords: toLatLngs(bus.path), mode: 'bus', tint: tintOf(bus) });
     pins.push({ key: 'b', at: board, label: `${bus.route_name} 승차`, kind: 'board' });
     let last = bus;
     if (bus2) {
       const mid = ll(bus.alight_lat, bus.alight_lng);
       const board2 = ll(bus2.board_lat, bus2.board_lng);
-      lines.push({ key: 'w2', coords: [mid, board2], mode: 'walk' });
-      lines.push({ key: 'bus2', coords: bus2.path.map(([la, lo]) => ll(la, lo)), mode: 'bus' });
+      lines.push({ key: 'w2', coords: [mid, board2], mode: 'walk', tint: route.walk });
+      lines.push({ key: 'bus2', coords: toLatLngs(bus2.path), mode: 'bus', tint: tintOf(bus2) });
       pins.push({ key: 'm', at: mid, label: `환승 · ${bus2.route_name}`, kind: 'board' });
       pins.push({ key: 'b2', at: board2, label: `${bus2.route_name} 승차`, kind: 'board' });
       last = bus2;
     }
     const alight = ll(last.alight_lat, last.alight_lng);
-    lines.push({ key: 'last', coords: taxi.walk ? [alight, end] : taxiCoords(alight), mode: taxi.walk ? 'walk' : 'taxi' });
+    lines.push({ key: 'last', coords: taxi.walk ? [alight, end] : taxiCoords(alight), mode: taxi.walk ? 'walk' : 'taxi', tint: taxi.walk ? route.walk : route.taxi });
     pins.push({ key: 'a', at: alight, label: taxi.walk ? '하차' : '하차 · 택시', kind: 'alight' });
   } else {
-    lines.push({ key: 'taxi', coords: taxiCoords(start), mode: 'taxi' });
+    lines.push({ key: 'taxi', coords: taxiCoords(start), mode: 'taxi', tint: route.taxi });
   }
   pins.push({ key: 'e', at: end, label: '도착', kind: 'end' });
   const all = lines.flatMap((l) => l.coords);
@@ -118,17 +125,18 @@ function Shape({ kind }: { kind: Pin['kind'] }) {
 
 /** 안내 목록의 한 줄. 누르면 지도가 그 위치로 움직인다. */
 const Stop = memo(function Stop({
-  title, sub, at, mode, strong, onFocus, last,
+  title, sub, at, mode, tone, strong, onFocus, last,
 }: {
-  title: string; sub?: string; at: LatLng; mode: Mode; strong?: boolean; last?: boolean;
+  title: string; sub?: string; at: LatLng; mode: Mode; tone?: string; strong?: boolean; last?: boolean;
   onFocus: (at: LatLng, label: string) => void;
 }) {
+  const tint = tone ?? route[mode];
   const press = useCallback(() => onFocus(at, title), [onFocus, at, title]);
   return (
     <Pressable onPress={press} style={({ pressed }) => [styles.stop, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel={`${title} 위치 보기`}>
       <View style={styles.rail}>
-        <View style={[styles.railDot, strong && styles.railDotStrong, { borderColor: route[mode] }]} />
-        {last ? null : <View style={[styles.railLine, { backgroundColor: route[mode] }]} />}
+        <View style={[styles.railDot, strong && styles.railDotStrong, { borderColor: tint }]} />
+        {last ? null : <View style={[styles.railLine, { backgroundColor: tint }]} />}
       </View>
       <View style={styles.stopBody}>
         <Text style={[styles.stopTitle, strong && styles.stopTitleStrong]}>{title}</Text>
@@ -139,15 +147,19 @@ const Stop = memo(function Stop({
 });
 
 /** 구간(걷기·버스·택시) 설명. 왼쪽 선 색이 수단 색이다. */
-function Leg({ mode, children, badge }: { mode: Mode; badge: string; children?: React.ReactNode }) {
+function Leg({ mode, tone, icon, children, badge }: { mode: Mode; tone?: string; icon: IconName; badge: string; children?: React.ReactNode }) {
+  const tint = tone ?? route[mode];
   return (
     <View style={styles.leg}>
       <View style={styles.rail}>
-        <View style={[styles.railLine, styles.railLineFull, { backgroundColor: route[mode] }]} />
+        <View style={[styles.railLine, styles.railLineFull, { backgroundColor: tint }]} />
       </View>
       <View style={styles.legBody}>
-        <View style={[styles.badge, { backgroundColor: route[mode] }]}>
-          <Text style={styles.badgeText}>{badge}</Text>
+        <View style={styles.badgeRow}>
+          <MaterialIcons name={icon} size={MODE_ICON} color={tint} accessible={false} />
+          <View style={[styles.badge, { backgroundColor: tint }]}>
+            <Text style={[styles.badgeText, { color: onColor(tint) }]}>{badge}</Text>
+          </View>
         </View>
         {children}
       </View>
@@ -161,9 +173,8 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
   // 지도 탭 영역의 높이(화면 - 하단 탭). 시트는 이 안에서 세 단계로 멈춘다: 접힘 / 중간 / 펼침
   const areaH = winH - TAB_HEIGHT - insets.bottom;
   const full = Math.round(areaH * 0.88);
-  const peek = PEEK;
   const mid = Math.round(areaH * 0.5);
-  const snaps = [full - peek, full - mid, 0];   // 시트 translateY: 접힘, 중간, 펼침
+  const snaps = [full - PEEK, full - mid, 0];   // 시트 translateY: 접힘, 중간, 펼침
   const y = useSharedValue(full - mid);
   const startY = useSharedValue(0);
   const idx = useSharedValue(1);   // 현재 단계(0 접힘, 1 중간, 2 펼침)
@@ -199,21 +210,16 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
         startY.set(y.get());
       })
       .onUpdate((e) => {
-        y.set(Math.min(Math.max(startY.get() + e.translationY, 0), full - peek));
+        y.set(Math.min(Math.max(startY.get() + e.translationY, 0), full - PEEK));
       })
       .onEnd((e) => {
         // 손을 뗀 위치에 속도를 더해 가장 가까운 단계로 붙인다
         const projected = y.get() + e.velocityY * 0.12;
         let best = 0;
-        let dist = Infinity;
-        for (let i = 0; i < 3; i++) {
-          const d = Math.abs(projected - (i === 0 ? full - peek : i === 1 ? full - mid : 0));
-          if (d < dist) {
-            dist = d;
-            best = i;
-          }
+        for (let i = 1; i < 3; i++) {
+          if (Math.abs(projected - snaps[i]) < Math.abs(projected - snaps[best])) best = i;
         }
-        y.set(withTiming(best === 0 ? full - peek : best === 1 ? full - mid : 0, { duration: 220 }));
+        y.set(withTiming(snaps[best], { duration: 220 }));
         idx.set(best);
         scheduleOnRN(setExpanded, best === 2);
       });
@@ -221,7 +227,6 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
   const bodyDrag = makeDrag(!expanded);
 
   const sheetAnim = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
-  const locateAnim = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
 
   const choose = (i: number) => {
     setSel(i);
@@ -254,20 +259,13 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
           mapPadding={{ bottom: mid }}
           initialRegion={initialRegion}
           onInitialized={onMapReady}
-          isShowCompass={false}
-          isShowScaleBar={false}
-          isShowZoomControls={false}
-          isShowLocationButton={false}
-          isRotateGesturesEnabled={false}
-          isTiltGesturesEnabled={false}
-          logoAlign="TopLeft"
-          locale="ko"
+          {...BASE_MAP_PROPS}
         >
           {geo.lines.map((l) => (
             <NaverMapPolylineOverlay
               key={`${sel}-${l.key}`}
               coords={l.coords}
-              color={route[l.mode]}
+              color={l.tint}
               width={LINE[l.mode].width}
               pattern={LINE[l.mode].pattern}
               capType={LINE[l.mode].capType}
@@ -317,7 +315,7 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
           <Text style={styles.fitText}>전체 경로</Text>
         </Pressable>
 
-        <Animated.View style={[styles.locateWrap, { bottom: full + space.md }, locateAnim]}>
+        <Animated.View style={[styles.locateWrap, { bottom: full + space.md }, sheetAnim]}>
           <LocateButton floating onPress={me.press} loading={me.loading} active={me.fix !== null} label="내 위치 보기" />
         </Animated.View>
 
@@ -365,14 +363,14 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
 
           {bus ? (
             <>
-              <Leg mode="walk" badge={MODE_LABEL.walk}>
+              <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
                 <Text style={styles.legText}>{bus.board}까지 {bus.walk_m}m</Text>
               </Leg>
               <TransitBlock leg={bus} onFocus={focusOn} />
               {bus2 ? (
                 <>
                   <Stop title={bus.alight} sub={`${bus.route_name} 하차 · 환승`} at={ll(bus.alight_lat, bus.alight_lng)} mode="walk" strong onFocus={focusOn} />
-                  <Leg mode="walk" badge={MODE_LABEL.walk}>
+                  <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
                     <Text style={styles.legText}>환승 · {bus2.board}까지 {bus2.walk_m}m</Text>
                   </Leg>
                   <TransitBlock leg={bus2} onFocus={focusOn} />
@@ -389,7 +387,7 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
                 />
               ) : null}
               {walkOnly ? (
-                <Leg mode="walk" badge={MODE_LABEL.walk}>
+                <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
                   <Text style={styles.legText}>
                     {taxi.distance_m}m · 약 {formatMinutes(taxi.minutes)}
                   </Text>
@@ -415,10 +413,11 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
 
 function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, label: string) => void }) {
   const [showStops, setShowStops] = useState(false);
+  const tone = tintOf(leg);
   return (
     <>
-      <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" strong onFocus={onFocus} />
-      <Leg mode="bus" badge={`${leg.mode === 'subway' ? '지하철' : MODE_LABEL.bus} ${leg.route_name}`}>
+      <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" tone={tone} strong onFocus={onFocus} />
+      <Leg mode="bus" tone={tone} icon={leg.mode === 'subway' ? 'train' : 'directions-bus'} badge={`${leg.mode === 'subway' ? '지하철' : MODE_LABEL.bus} ${leg.route_name}`}>
         <Text style={styles.legText}>
           {leg.stops}개 정류장 · {formatMinutes(leg.minutes)} · 배차 평균 {leg.wait_minutes}분 대기
         </Text>
@@ -439,7 +438,7 @@ function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, lab
         ) : null}
       </Leg>
       {showStops
-        ? leg.stop_list.slice(1, -1).map((s, i) => <Stop key={`${i}-${s.name}`} title={s.name} at={ll(s.lat, s.lng)} mode="bus" onFocus={onFocus} />)
+        ? leg.stop_list.slice(1, -1).map((s, i) => <Stop key={`${i}-${s.name}`} title={s.name} at={ll(s.lat, s.lng)} mode="bus" tone={tone} onFocus={onFocus} />)
         : null}
     </>
   );
@@ -448,7 +447,7 @@ function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, lab
 function TaxiLeg({ option, onCall }: { option: RouteOption; onCall: () => void }) {
   const { taxi } = option;
   return (
-    <Leg mode="taxi" badge={`${MODE_LABEL.taxi} ${formatWon(taxi.fare)}`}>
+    <Leg mode="taxi" icon="local-taxi" badge={`${MODE_LABEL.taxi} ${formatWon(taxi.fare)}`}>
       <Text style={styles.legText}>
         {Math.round(taxi.distance_m / 100) / 10}km · 약 {formatMinutes(taxi.minutes)}
       </Text>
@@ -499,6 +498,7 @@ const styles = StyleSheet.create({
 
   leg: { flexDirection: 'row', minHeight: 44 },
   legBody: { flex: 1, paddingVertical: space.sm, paddingBottom: space.md, alignItems: 'flex-start' },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   badge: { borderRadius: 6, paddingHorizontal: space.sm, paddingVertical: 2 },
   badgeText: { ...type.label, color: color.inkInverse },
   legText: { ...type.small, color: color.sub, marginTop: space.xs },

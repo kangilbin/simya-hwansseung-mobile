@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { searchRoutes } from '../api/client';
 import { searchPlaces } from '../api/places';
 import type { Place, PlaceHit, RouteOption, SearchResponse } from '../api/types';
+import { Hero } from '../components/Hero';
 import { PlaceField } from '../components/PlaceField';
 import { BaseMap } from '../components/BaseMap';
 import { RouteResult } from '../components/RouteResult';
@@ -168,7 +169,7 @@ export function RouteSearchScreen() {
         <Text style={styles.clock}>{nowLabel()}</Text>
       </View>
 
-      <Text style={styles.headline}>택시비 폭탄 막아주는{'\n'}심야 최적 환승 경로</Text>
+      <Hero />
 
       <View style={styles.fields}>
         <PlaceField label="출발" value={originText} placeholder="어디서 출발하세요" focused={focus === 'origin'} onChangeText={onOriginText} onFocus={focusOrigin} onLocate={fillMyPosition} locating={locating} />
@@ -195,7 +196,7 @@ export function RouteSearchScreen() {
         </Animated.View>
       ) : null}
 
-      <PressableScale onPress={() => search()} style={styles.search} disabled={!ready || loading} pressedScale={0.98} accessibilityLabel="경로 찾기">
+      <PressableScale onPress={search} style={styles.search} disabled={!ready || loading} pressedScale={0.98} accessibilityLabel="경로 찾기">
         {loading ? <ActivityIndicator color={color.inkInverse} /> : <Text style={styles.searchText}>경로 찾기</Text>}
       </PressableScale>
 
@@ -321,7 +322,6 @@ const styles = StyleSheet.create({
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   brand: { fontFamily: font.brand, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, color: color.ink },
   clock: { ...type.small, color: color.mute },
-  headline: { ...type.hero, color: color.ink, marginTop: space.xl, marginBottom: space.xl },
   fields: { borderTopWidth: hairline, borderTopColor: color.line },
   swapRow: { alignItems: 'flex-end', paddingVertical: space.sm },
   swap: { ...type.small, color: color.sub, paddingVertical: space.sm },

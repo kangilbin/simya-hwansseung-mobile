@@ -14,21 +14,32 @@ const remember = (fix: Fix) => {
 };
 const toFix = (p: Location.LocationObject): Fix => ({ latitude: p.coords.latitude, longitude: p.coords.longitude });
 
-/** 버튼을 눌렀을 때 권한을 묻고(처음 한 번), 현재 위치를 얻는다.
- *  최근 위치가 있으면 바로 돌려주고, 없으면 기기에 저장된 마지막 위치 → 새로 측정 순으로 시도한다. */
+/** 권한이 있다고 보고 위치를 얻는다. 최근 위치 → 기기에 저장된 마지막 위치 → 새로 측정(시간 제한) 순으로 시도한다. */
+async function resolveFix(): Promise<Fix | null> {
+  if (recent && Date.now() - recent.at < FRESH_MS) return recent.fix;
+  const last = await Location.getLastKnownPositionAsync({ maxAge: FRESH_MS * 5 });
+  if (last) return remember(toFix(last));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const measured = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), MEASURE_MS);
+      }),
+    ]);
+    return measured ? remember(toFix(measured)) : null;
+  } finally {
+    clearTimeout(timer);   // 측정이 먼저 끝나면 남은 타이머를 치운다
+  }
+}
+
+/** 버튼을 눌렀을 때 권한을 묻고(처음 한 번), 현재 위치를 얻는다. */
 export async function getCurrentFix(): Promise<FixResult> {
   try {
     const perm = await Location.requestForegroundPermissionsAsync();
     if (!perm.granted) return { ok: false, reason: 'denied' };
-    if (recent && Date.now() - recent.at < FRESH_MS) return { ok: true, fix: recent.fix };
-    const last = await Location.getLastKnownPositionAsync({ maxAge: FRESH_MS * 5 });
-    if (last) return { ok: true, fix: remember(toFix(last)) };
-    const measured = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), MEASURE_MS)),
-    ]);
-    if (!measured) return { ok: false, reason: 'unavailable' };
-    return { ok: true, fix: remember(toFix(measured)) };
+    const fix = await resolveFix();
+    return fix ? { ok: true, fix } : { ok: false, reason: 'unavailable' };
   } catch {
     return { ok: false, reason: 'unavailable' };
   }
@@ -59,10 +70,7 @@ export async function watchFix(onFix: (f: Fix) => void): Promise<() => void> {
 export async function getFixIfAllowed(): Promise<Fix | null> {
   try {
     const perm = await Location.getForegroundPermissionsAsync();
-    if (!perm.granted) return null;
-    const last = await Location.getLastKnownPositionAsync({ maxAge: FRESH_MS * 5 });
-    if (last) return remember(toFix(last));
-    return remember(toFix(await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced })));
+    return perm.granted ? await resolveFix() : null;
   } catch {
     return null;
   }
