@@ -2,6 +2,7 @@ import { memo, useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { formatMinutes, formatWon } from '../api/format';
+import { tagLabel } from '../api/tags';
 import type { RouteOption } from '../api/types';
 import { color, font, hairline, space, type } from '../design/tokens';
 import { PressableScale } from './PressableScale';
@@ -46,6 +47,7 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi, onO
       <PressableScale onPress={toggle} pressedScale={0.99} haptic={false} accessibilityLabel={title}>
         <View style={styles.head}>
           <View style={styles.headText}>
+            {option.tags.length > 0 ? <Text style={styles.tag}>{tagLabel(option.tags)}</Text> : null}
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.summary} numberOfLines={1}>
               {summary}
@@ -71,7 +73,7 @@ export const OptionRow = memo(function OptionRow({ option, best, onCallTaxi, onO
               />
               <Step
                 title={`${bus.route_name}${bus.direction ? ` ${bus.direction} 방면` : ''} ${bus.stops}정거장`}
-                detail={`${bus.alight} 하차 · ${formatMinutes(bus.minutes)} · ${formatWon(bus.fare)}${bus.alight_note ? `\n${bus.alight_note}` : ''}${bus.also_routes.length ? `\n같은 곳에 서는 ${bus.also_routes.join('·')}도 있어요` : ''}`}
+                detail={`${bus.alight} 하차 · ${formatMinutes(bus.minutes)} · ${formatWon(bus.fare)}${bus.alight_note ? `\n${bus.alight_note}` : ''}`}
               />
             </>
           ) : null}
@@ -103,6 +105,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', paddingVertical: space.lg, minHeight: 72 },
   headText: { flex: 1, paddingRight: space.md },
   headRight: { alignItems: 'flex-end' },
+  tag: { ...type.small, fontFamily: font.bold, color: color.ink, marginBottom: 2 },
   title: { ...type.body, color: color.ink },
   summary: { ...type.small, color: color.sub, marginTop: 2 },
   saving: { ...type.small, fontFamily: font.medium, color: color.saving, marginTop: 4 },
