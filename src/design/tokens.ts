@@ -6,6 +6,7 @@ export const color = {
   mute: '#9A9DA4',
   line: '#E3E1DA',
   saving: '#1B7F5C',
+  live: '#D1242F', // 도착 카운트다운(남은 시간)
   inkInverse: '#F6F5F1',
 } as const;
 

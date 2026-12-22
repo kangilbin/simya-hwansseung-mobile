@@ -11,7 +11,7 @@ import {
   type NaverMapViewRef,
 } from '@mj-studio/react-native-naver-map';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { formatMinutes, formatWon } from '../api/format';
+import { formatMinutes, formatWon, walkTime } from '../api/format';
 import { tagLabel } from '../api/tags';
 import type { BusLeg, Place, RouteOption } from '../api/types';
 import { color, font, hairline, route, space, type } from '../design/tokens';
@@ -20,6 +20,8 @@ import { BASE_MAP_PROPS } from './mapProps';
 import { TAB_HEIGHT } from './TabBar';
 import { onColor, transitColor } from '../design/lineColors';
 import { MyLocationMarker, useMyLocation } from './MyLocation';
+import { Countdown } from './Countdown';
+import { ScheduleSheet } from './ScheduleSheet';
 
 type Props = {
   options: RouteOption[];
@@ -152,7 +154,7 @@ const Stop = memo(function Stop({
 });
 
 /** 구간(걷기·버스·택시) 설명. 왼쪽 선 색이 수단 색이다. */
-function Leg({ mode, tone, icon, children, badge }: { mode: Mode; tone?: string; icon: IconName; badge: string; children?: React.ReactNode }) {
+function Leg({ mode, tone, icon, children, badge, aside }: { mode: Mode; tone?: string; icon: IconName; badge: string; aside?: React.ReactNode; children?: React.ReactNode }) {
   const tint = tone ?? route[mode];
   return (
     <View style={styles.leg}>
@@ -165,6 +167,7 @@ function Leg({ mode, tone, icon, children, badge }: { mode: Mode; tone?: string;
           <View style={[styles.badge, { backgroundColor: tint }]}>
             <Text style={[styles.badgeText, { color: onColor(tint) }]}>{badge}</Text>
           </View>
+          {aside}
         </View>
         {children}
       </View>
@@ -369,16 +372,16 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
           {bus ? (
             <>
               <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
-                <Text style={styles.legText}>{bus.board}까지 {bus.walk_m}m</Text>
+                <Text style={styles.legText}>{bus.board}까지 {bus.walk_m}m · {walkTime(bus.walk_m)}</Text>
               </Leg>
               <TransitBlock leg={bus} onFocus={focusOn} />
               {bus2 ? (
                 <>
                   <Stop title={bus.alight} sub={`${bus.route_name} 하차 · 환승`} at={ll(bus.alight_lat, bus.alight_lng)} mode="walk" strong onFocus={focusOn} />
                   <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
-                    <Text style={styles.legText}>환승 · {bus2.board}까지 {bus2.walk_m}m</Text>
+                    <Text style={styles.legText}>환승 · {bus2.board}까지 {bus2.walk_m}m · {walkTime(bus2.walk_m)}</Text>
                   </Leg>
-                  <TransitBlock leg={bus2} onFocus={focusOn} />
+                  <TransitBlock leg={bus2} later onFocus={focusOn} />
                 </>
               ) : null}
               {lastBus ? (
@@ -416,16 +419,59 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
   );
 });
 
-function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, label: string) => void }) {
+/** 배지 옆에 줄어드는 카운트다운으로 보여줄 남은 초들(첫 차량, 다음 차량). 지하철은 시간표, 서울 버스는 실시간. 환승 후 구간은 보여주지 않는다. */
+function countdownSecs(leg: BusLeg, later: boolean): number[] {
+  if (leg.live) return [leg.live_sec1, leg.live_sec2].filter((v): v is number => typeof v === 'number');
+  if (leg.schedule_kind === 'timetable' && !later && leg.eta_sec != null) return [leg.eta_sec];
+  return [];
+}
+
+/** 카운트다운이 없을 때 쓰는 한 줄(운행 종료·시간표 시각·배차 간격). */
+function fallbackText(leg: BusLeg, later: boolean): string {
+  if (leg.live) return leg.live_note || '도착 정보 없음';
+  if (leg.schedule_kind === 'timetable') {
+    const [next] = leg.next_times ?? [];
+    if (!next) return '오늘 운행이 끝났어요';
+    return `환승 후 다음 ${leg.mode === 'subway' ? '열차' : '버스'} ${next}`;
+  }
+  return `배차 약 ${leg.interval_min ?? '-'}분 간격${leg.last_time ? ` · 막차 ${leg.last_time}` : ''}`;
+}
+
+function TransitBlock({ leg, later = false, onFocus }: { leg: BusLeg; later?: boolean; onFocus: (at: LatLng, label: string) => void }) {
   const [showStops, setShowStops] = useState(false);
+  const [showTable, setShowTable] = useState(false);
   const tone = tintOf(leg);
+  const secs = countdownSecs(leg, later);
   return (
     <>
       <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" tone={tone} strong onFocus={onFocus} />
-      <Leg mode="bus" tone={tone} icon={leg.mode === 'subway' ? 'train' : 'directions-bus'} badge={`${leg.mode === 'subway' ? '지하철' : MODE_LABEL.bus} ${leg.route_name}`}>
+      <Leg mode="bus" tone={tone} icon={leg.mode === 'subway' ? 'train' : 'directions-bus'} badge={`${leg.mode === 'subway' ? '지하철' : MODE_LABEL.bus} ${leg.route_name}`}
+        aside={
+          secs.length > 0 ? (
+            <Text style={styles.countdown} numberOfLines={1}>
+              <Countdown sec={secs[0]} />
+              {secs[1] ? <Text style={styles.countdownNext}>{'  다음 '}<Countdown sec={secs[1]} /></Text> : null}
+            </Text>
+          ) : null
+        }
+      >
         <Text style={styles.legText}>
           {leg.stops}개 정류장 · {formatMinutes(leg.minutes)} · 배차 평균 {leg.wait_minutes}분 대기
         </Text>
+        <View style={styles.arrivalRow}>
+          {secs.length === 0 ? <Text style={styles.arrival}>{fallbackText(leg, later)}</Text> : <View />}
+          <Pressable
+            onPress={() => setShowTable(true)}
+            style={({ pressed }) => [styles.tableBtn, pressed && styles.pressed]}
+            hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel={`${leg.route_name} 시간표 보기`}
+          >
+            <MaterialIcons name="schedule" size={16} color={color.ink} accessible={false} />
+            <Text style={styles.tableBtnText}>시간표</Text>
+          </Pressable>
+        </View>
+        <ScheduleSheet leg={leg} tone={tone} later={later} visible={showTable} onClose={() => setShowTable(false)} />
         {leg.alt_routes.length > 0 ? (
           <View style={styles.alts} accessibilityLabel={`같은 구간 다른 버스 ${leg.alt_routes.join(', ')}`}>
             <Text style={styles.altLabel}>같은 구간 다른 버스</Text>
@@ -522,6 +568,12 @@ const styles = StyleSheet.create({
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   badge: { borderRadius: 6, paddingHorizontal: space.sm, paddingVertical: 2 },
   badgeText: { ...type.label, color: color.inkInverse },
+  arrivalRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, marginTop: space.xs },
+  arrival: { ...type.small, color: color.sub, flexShrink: 1 },
+  countdown: { ...type.label, flexShrink: 1 },
+  countdownNext: { color: color.sub },
+  tableBtn: { minHeight: 32, borderWidth: 1, borderColor: color.sub, borderRadius: 16, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  tableBtnText: { ...type.small, fontFamily: font.medium, color: color.ink },
   legText: { ...type.small, color: color.sub, marginTop: space.xs },
   alts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs, marginTop: space.sm },
   altLabel: { ...type.small, color: color.mute, marginRight: space.xs },
