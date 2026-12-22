@@ -212,7 +212,7 @@ export function RouteSearchScreen() {
           )}
           <View style={styles.list}>
             {result.options.map((o, i) => (
-              <OptionRow key={`${o.kind}-${o.bus?.route_name ?? 'taxi'}`} option={o} best={i === 0} onCallTaxi={callTaxi} onOpenMap={openMapAt} />
+              <OptionRow key={`${o.kind}-${i}`} option={o} best={i === 0} onCallTaxi={callTaxi} onOpenMap={openMapAt} />
             ))}
           </View>
           <Text style={styles.foot}>요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.</Text>
@@ -267,7 +267,7 @@ const SuggestionRow = memo(function SuggestionRow({ place, onPick, onSaveHome, o
   );
 });
 
-function SavedRow({ label, place, onPick }: { label: string; place: Place; onPick: (p: Place) => void }) {
+const SavedRow = memo(function SavedRow({ label, place, onPick }: { label: string; place: Place; onPick: (p: Place) => void }) {
   const press = useCallback(() => onPick(place), [onPick, place]);
   return (
     <PressableScale onPress={press} pressedScale={0.99} haptic={false} accessibilityLabel={`${label} ${place.name}`}>
@@ -279,9 +279,9 @@ function SavedRow({ label, place, onPick }: { label: string; place: Place; onPic
       </View>
     </PressableScale>
   );
-}
+});
 
-function RecentRow({ recent, onPick }: { recent: Recent; onPick: (r: Recent) => void }) {
+const RecentRow = memo(function RecentRow({ recent, onPick }: { recent: Recent; onPick: (r: Recent) => void }) {
   const press = useCallback(() => onPick(recent), [onPick, recent]);
   return (
     <PressableScale onPress={press} pressedScale={0.99} haptic={false} accessibilityLabel={`${recent.origin.name}에서 ${recent.dest.name}`}>
@@ -292,7 +292,7 @@ function RecentRow({ recent, onPick }: { recent: Recent; onPick: (r: Recent) => 
       </View>
     </PressableScale>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: color.paper },

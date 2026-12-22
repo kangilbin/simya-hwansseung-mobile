@@ -1,6 +1,6 @@
 /** 심야환승 디자인 토큰. 모노크롬 + 포인트 1색(절약 금액에만). */
 export const color = {
-  paper: '#F6F5F1',
+  paper: '#F6F5F1', // app.json 스플래시 배경과 같은 값이라 함께 바꿔야 한다
   ink: '#111318',
   sub: '#5E626B',
   mute: '#9A9DA4',

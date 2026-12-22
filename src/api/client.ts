@@ -4,11 +4,16 @@ import type { Place, SearchResponse } from './types';
 export const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000';
 
 export async function searchRoutes(origin: Place, destination: Place): Promise<SearchResponse> {
-  const res = await fetch(`${API_BASE}/v1/routes/search`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ origin, destination }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/v1/routes/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origin, destination }),
+    });
+  } catch (e) {
+    throw new Error('네트워크 연결을 확인해 주세요', { cause: e });
+  }
   if (!res.ok) throw new Error(`서버 오류 (${res.status})`);
   return res.json();
 }
