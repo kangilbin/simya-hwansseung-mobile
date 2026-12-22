@@ -3,19 +3,21 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BusLeg } from '../api/types';
 import { color, hairline, space, type } from '../design/tokens';
-import { Countdown, etaLabel } from './Countdown';
+import { etaLabel } from '../logic/arrival';
+import { Eta } from './Countdown';
 
-const toMin = (hhmm: string) => parseInt(hhmm.slice(0, 2), 10) * 60 + parseInt(hhmm.slice(3, 5), 10);
-
-type Props = { leg: BusLeg; tone: string; later: boolean; visible: boolean; onClose: () => void };
+/** `lefts`: 화면이 세고 있는 남은 초(지하철은 next_times 순서, 버스는 첫 차·다음 차). 지나간 차(0 이하)는 목록에서 뺀다. */
+type Props = { leg: BusLeg; tone: string; later: boolean; lefts: number[]; visible: boolean; onClose: () => void };
 
 /** 시간표 하단 시트: 다음 열차 시각, 첫차·막차, 배차 간격. 지하철은 열차 시간표, 버스는 평균 배차 간격 기준이다. */
-export function ScheduleSheet({ leg, tone, later, visible, onClose }: Props) {
+export function ScheduleSheet({ leg, tone, later, lefts, visible, onClose }: Props) {
   const insets = useSafeAreaInsets();
   const times = leg.next_times ?? [];
   const timetable = leg.schedule_kind === 'timetable';
-  const first = leg.eta_sec ?? null;
   const vehicle = leg.mode === 'subway' ? '열차' : '버스';
+  const coming = lefts.filter((s) => s > 0);
+  // 시간표 행: 첫 구간은 아직 안 지나간 열차만(남은 시간과 함께), 환승 후 구간은 시각만
+  const rows = later || lefts.length === 0 ? times.map((t) => ({ t, left: null as number | null })) : times.map((t, i) => ({ t, left: lefts[i] })).filter((x) => x.left > 0);
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={styles.root} accessibilityViewIsModal>
@@ -29,17 +31,17 @@ export function ScheduleSheet({ leg, tone, later, visible, onClose }: Props) {
           {leg.live ? (
             <View style={styles.block}>
               <Text style={styles.blockLabel}>실시간 도착 · 지금 기준</Text>
-              {leg.live_sec1 == null ? (
+              {coming.length === 0 ? (
                 <Text style={styles.empty}>{leg.live_note || '도착 정보가 없어요'}</Text>
               ) : (
                 <>
-                  <View style={[styles.row, styles.rowFirst]} accessible accessibilityLabel={`첫 번째 버스 ${etaLabel(leg.live_sec1)}`}>
-                    <Countdown sec={leg.live_sec1} style={styles.timeFirst} />
+                  <View style={[styles.row, styles.rowFirst]} accessible accessibilityLabel={`첫 번째 버스 ${etaLabel(coming[0])}`}>
+                    <Eta sec={coming[0]} style={styles.timeFirst} />
                     <Text style={styles.rel}>첫 번째 버스</Text>
                   </View>
-                  {leg.live_sec2 ? (
-                    <View style={styles.row} accessible accessibilityLabel={`다음 버스 ${etaLabel(leg.live_sec2)}`}>
-                      <Countdown sec={leg.live_sec2} style={styles.time} />
+                  {coming[1] ? (
+                    <View style={styles.row} accessible accessibilityLabel={`다음 버스 ${etaLabel(coming[1])}`}>
+                      <Eta sec={coming[1]} style={styles.time} />
                       <Text style={styles.rel}>다음 버스</Text>
                     </View>
                   ) : null}
@@ -51,18 +53,15 @@ export function ScheduleSheet({ leg, tone, later, visible, onClose }: Props) {
           {timetable ? (
             <View style={styles.block}>
               <Text style={styles.blockLabel}>{later ? `환승 후 탈 수 있는 다음 ${vehicle}` : `다음 ${vehicle}`}</Text>
-              {times.length === 0 ? (
-                <Text style={styles.empty}>오늘 운행이 끝났어요</Text>
+              {rows.length === 0 ? (
+                <Text style={styles.empty}>{times.length === 0 ? '오늘 운행이 끝났어요' : '다음 열차 정보를 갱신해 주세요'}</Text>
               ) : (
-                times.map((t, i) => {
-                  const rel = first !== null && !later ? first + ((toMin(t) - toMin(times[0]) + 1440) % 1440) * 60 : null;
-                  return (
-                    <View key={t} style={[styles.row, i === 0 && styles.rowFirst]} accessible accessibilityLabel={`${t}${rel !== null ? `, ${etaLabel(rel)}` : ''}`}>
-                      <Text style={[styles.time, i === 0 && styles.timeFirst]}>{t}</Text>
-                      {rel !== null ? <Countdown sec={rel} style={styles.rel} /> : null}
-                    </View>
-                  );
-                })
+                rows.map(({ t, left }, i) => (
+                  <View key={t} style={[styles.row, i === 0 && styles.rowFirst]} accessible accessibilityLabel={`${t}${left !== null ? `, ${etaLabel(left)}` : ''}`}>
+                    <Text style={[styles.time, i === 0 && styles.timeFirst]}>{t}</Text>
+                    {left !== null ? <Eta sec={left} style={styles.rel} /> : null}
+                  </View>
+                ))
               )}
             </View>
           ) : leg.live ? null : (
@@ -92,7 +91,7 @@ export function ScheduleSheet({ leg, tone, later, visible, onClose }: Props) {
           <View style={styles.note}>
             <MaterialIcons name="info-outline" size={16} color={color.sub} accessible={false} />
             <Text style={styles.noteText}>
-              {timetable ? '평일 시간표 기준이에요. 주말·공휴일, 지연에 따라 다를 수 있어요.' : leg.live ? '지금 버스 위치로 계산한 값이라 교통 상황에 따라 달라질 수 있어요.' : '평균 배차 간격 기준이에요. 실제 도착 시각과 다를 수 있어요.'}
+              {timetable ? (leg.day_type === 'weekend' ? '주말·공휴일 시간표 기준이에요. 지연에 따라 다를 수 있어요.' : '평일 시간표 기준이에요. 주말·공휴일, 지연에 따라 다를 수 있어요.') : leg.live ? '지금 버스 위치로 계산한 값이라 교통 상황에 따라 달라질 수 있어요.' : '평균 배차 간격 기준이에요. 실제 도착 시각과 다를 수 있어요.'}
             </Text>
           </View>
 

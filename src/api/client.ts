@@ -17,3 +17,16 @@ export async function searchRoutes(origin: Place, destination: Place): Promise<S
   if (!res.ok) throw new Error(`서버 오류 (${res.status})`);
   return res.json();
 }
+
+export type LiveArrival = { live: boolean; sec1: number | null; sec2: number | null; note: string };
+
+/** 서울 버스 한 노선의 지금 도착(초). 실패하면 null(화면은 직전 값으로 계속 센다). */
+export async function fetchArrival(stopId: string, routeId: string): Promise<LiveArrival | null> {
+  try {
+    const q = new URLSearchParams({ stop_id: stopId, route_id: routeId });
+    const res = await fetch(`${API_BASE}/v1/stops/arrival?${q}`);
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}

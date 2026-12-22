@@ -1,5 +1,5 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -11,6 +11,7 @@ import {
   type NaverMapViewRef,
 } from '@mj-studio/react-native-naver-map';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fetchArrival } from '../api/client';
 import { formatMinutes, formatWon, walkTime } from '../api/format';
 import { tagLabel } from '../api/tags';
 import type { BusLeg, Place, RouteOption } from '../api/types';
@@ -20,7 +21,8 @@ import { BASE_MAP_PROPS } from './mapProps';
 import { TAB_HEIGHT } from './TabBar';
 import { onColor, transitColor } from '../design/lineColors';
 import { MyLocationMarker, useMyLocation } from './MyLocation';
-import { Countdown } from './Countdown';
+import { countdownSecs, fallbackText, type Polled } from '../logic/arrival';
+import { Eta, useRemaining } from './Countdown';
 import { ScheduleSheet } from './ScheduleSheet';
 
 type Props = {
@@ -118,6 +120,8 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
     if (taxi.walk) lines.push({ key: 'last', coords: [alight, end], mode: 'walk', tint: route.walk });
     else if (!noRoad) lines.push({ key: 'last', coords: toLatLngs(taxi.path ?? []), mode: 'taxi', tint: route.taxi });
     pins.push({ key: 'a', at: alight, label: taxi.walk ? '하차' : '하차 · 택시', kind: 'alight' });
+  } else if (taxi.walk) {
+    lines.push({ key: 'walk', coords: [start, end], mode: 'walk', tint: route.walk });   // 1km 이내라 걷기만 한다
   } else {
     if (!noRoad) lines.push({ key: 'taxi', coords: toLatLngs(taxi.path ?? []), mode: 'taxi', tint: route.taxi });
   }
@@ -404,6 +408,12 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
                 <TaxiLeg option={option} onCall={call} onRetry={onRetry} retrying={retrying} />
               )}
             </>
+          ) : walkOnly ? (
+            <Leg mode="walk" icon="directions-walk" badge={MODE_LABEL.walk}>
+              <Text style={styles.legText}>
+                {taxi.distance_m}m · 약 {formatMinutes(taxi.minutes)}
+              </Text>
+            </Leg>
           ) : (
             <TaxiLeg option={option} onCall={call} onRetry={onRetry} retrying={retrying} />
           )}
@@ -420,28 +430,46 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
 });
 
 /** 배지 옆에 줄어드는 카운트다운으로 보여줄 남은 초들(첫 차량, 다음 차량). 지하철은 시간표, 서울 버스는 실시간. 환승 후 구간은 보여주지 않는다. */
-function countdownSecs(leg: BusLeg, later: boolean): number[] {
-  if (leg.live) return [leg.live_sec1, leg.live_sec2].filter((v): v is number => typeof v === 'number');
-  if (leg.schedule_kind === 'timetable' && !later && leg.eta_sec != null) return [leg.eta_sec];
-  return [];
-}
+type TransitProps = { leg: BusLeg; later?: boolean; onFocus: (at: LatLng, label: string) => void };
 
-/** 카운트다운이 없을 때 쓰는 한 줄(운행 종료·시간표 시각·배차 간격). */
-function fallbackText(leg: BusLeg, later: boolean): string {
-  if (leg.live) return leg.live_note || '도착 정보 없음';
-  if (leg.schedule_kind === 'timetable') {
-    const [next] = leg.next_times ?? [];
-    if (!next) return '오늘 운행이 끝났어요';
-    return `환승 후 다음 ${leg.mode === 'subway' ? '열차' : '버스'} ${next}`;
-  }
-  return `배차 약 ${leg.interval_min ?? '-'}분 간격${leg.last_time ? ` · 막차 ${leg.last_time}` : ''}`;
-}
-
-function TransitBlock({ leg, later = false, onFocus }: { leg: BusLeg; later?: boolean; onFocus: (at: LatLng, label: string) => void }) {
+/** 서울 버스는 30초마다 도착 정보를 다시 받아 카운트다운을 바로잡는다. 새 값이 오면(남은 초가 바뀌면) 안쪽 컴포넌트가 처음부터 다시 센다. */
+function TransitBlock({ leg, later = false, onFocus }: TransitProps) {
+  // 열린 시간표 시트·펼친 경유 정류장은 도착 값이 바뀌어 안쪽이 다시 시작해도 유지돼야 하므로 여기서 들고 있는다
   const [showStops, setShowStops] = useState(false);
   const [showTable, setShowTable] = useState(false);
+  const [polled, setPolled] = useState<Polled | null>(null);
+  const pollable = !later && !!leg.live && !!leg.board_stop_id && !!leg.route_id;
+  useEffect(() => {
+    if (!pollable) return;
+    let alive = true;
+    const id = setInterval(async () => {
+      const a = await fetchArrival(leg.board_stop_id!, leg.route_id!);
+      if (alive && a?.live) setPolled({ leg, sec1: a.sec1, sec2: a.sec2 });
+    }, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [leg, pollable]);
+  const secs = countdownSecs(leg, later, polled);
+  return (
+    <TransitInner
+      key={secs.join(',')} leg={leg} later={later} secs={secs} onFocus={onFocus}
+      showStops={showStops} setShowStops={setShowStops} showTable={showTable} setShowTable={setShowTable}
+    />
+  );
+}
+
+type TransitInnerProps = TransitProps & {
+  later: boolean; secs: number[];
+  showStops: boolean; setShowStops: (v: boolean | ((p: boolean) => boolean)) => void;
+  showTable: boolean; setShowTable: (v: boolean) => void;
+};
+
+function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, showTable, setShowTable }: TransitInnerProps) {
   const tone = tintOf(leg);
-  const secs = countdownSecs(leg, later);
+  const lefts = useRemaining(secs);        // 지나간 차는 0 이하라 걸러서 다음 차로 넘어간다
+  const coming = lefts.filter((s) => s > 0);
   return (
     <>
       <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" tone={tone} strong onFocus={onFocus} />
@@ -449,8 +477,14 @@ function TransitBlock({ leg, later = false, onFocus }: { leg: BusLeg; later?: bo
         aside={
           secs.length > 0 ? (
             <Text style={styles.countdown} numberOfLines={1}>
-              <Countdown sec={secs[0]} />
-              {secs[1] ? <Text style={styles.countdownNext}>{'  다음 '}<Countdown sec={secs[1]} /></Text> : null}
+              {coming.length === 0 ? (
+                <Text style={styles.countdownNext}>도착 정보 갱신 중</Text>
+              ) : (
+                <>
+                  <Eta sec={coming[0]} />
+                  {leg.live && coming[1] ? <Text style={styles.countdownNext}>{'  다음 '}<Eta sec={coming[1]} /></Text> : null}
+                </>
+              )}
             </Text>
           ) : null
         }
@@ -471,7 +505,7 @@ function TransitBlock({ leg, later = false, onFocus }: { leg: BusLeg; later?: bo
             <Text style={styles.tableBtnText}>시간표</Text>
           </Pressable>
         </View>
-        <ScheduleSheet leg={leg} tone={tone} later={later} visible={showTable} onClose={() => setShowTable(false)} />
+        <ScheduleSheet leg={leg} tone={tone} later={later} lefts={lefts} visible={showTable} onClose={() => setShowTable(false)} />
         {leg.alt_routes.length > 0 ? (
           <View style={styles.alts} accessibilityLabel={`같은 구간 다른 버스 ${leg.alt_routes.join(', ')}`}>
             <Text style={styles.altLabel}>같은 구간 다른 버스</Text>

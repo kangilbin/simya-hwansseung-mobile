@@ -26,6 +26,8 @@ export type BusLeg = {
   alt_routes: string[];
   /** 도착 예정·시간표(승차 정류소 기준). 지하철은 열차 시간표(timetable), 버스는 평균 배차 간격(interval) */
   schedule_kind?: 'timetable' | 'interval';
+  /** 어느 요일 시간표로 계산했나(주말·공휴일이면 weekend) */
+  day_type?: 'weekday' | 'weekend';
   /** 지금부터 이 승차 정류소에 닿기까지 분(걷기·앞 구간 포함) */
   reach_min?: number;
   /** 지금부터 다음 열차가 오기까지 분(시간표가 있을 때만) */
@@ -36,6 +38,9 @@ export type BusLeg = {
   first_time?: string;
   last_time?: string;
   interval_min?: number;
+  /** 실시간 도착을 다시 받을 때 쓰는 승차 정류소·노선 ID */
+  board_stop_id?: string;
+  route_id?: string;
   /** 서울 버스 실시간 도착(지금 기준). 못 받으면 live=false 이고 배차 간격으로 안내한다 */
   live?: boolean;
   live_sec1?: number | null;
@@ -74,4 +79,4 @@ export type RouteOption = {
   taxi: TaxiLeg;
 };
 
-export type SearchResponse = { options: RouteOption[]; night_surcharge: number; bus_in_service: boolean };
+export type SearchResponse = { options: RouteOption[]; night_surcharge: number };

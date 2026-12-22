@@ -177,7 +177,7 @@ export function RouteSearchScreen() {
       </View>
 
       <View style={styles.swapRow}>
-        <PressableScale onPress={swap} pressedScale={0.94} accessibilityLabel="출발과 도착 바꾸기">
+        <PressableScale onPress={swap} pressedScale={0.94} accessibilityLabel="출발과 도착 바꾸기" style={styles.swapBtn}>
           <Text style={styles.swap}>출발·도착 바꾸기</Text>
         </PressableScale>
       </View>
@@ -258,10 +258,10 @@ const SuggestionRow = memo(function SuggestionRow({ place, onPick, onSaveHome, o
           ) : null}
         </View>
       </PressableScale>
-      <PressableScale onPress={home} pressedScale={0.92} accessibilityLabel={`${place.name}을 집으로 저장`}>
+      <PressableScale onPress={home} pressedScale={0.92} accessibilityLabel={`${place.name}을 집으로 저장`} style={styles.saveBtn}>
         <Text style={styles.saveAction}>집</Text>
       </PressableScale>
-      <PressableScale onPress={work} pressedScale={0.92} accessibilityLabel={`${place.name}을 회사로 저장`}>
+      <PressableScale onPress={work} pressedScale={0.92} accessibilityLabel={`${place.name}을 회사로 저장`} style={styles.saveBtn}>
         <Text style={styles.saveAction}>회사</Text>
       </PressableScale>
     </View>
@@ -324,13 +324,15 @@ const styles = StyleSheet.create({
   clock: { ...type.small, color: color.mute },
   fields: { borderTopWidth: hairline, borderTopColor: color.line },
   swapRow: { alignItems: 'flex-end', paddingVertical: space.sm },
-  swap: { ...type.small, color: color.sub, paddingVertical: space.sm },
+  swapBtn: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },   // 터치 영역 44pt
+  swap: { ...type.small, color: color.sub },
   suggestion: { minHeight: 52, justifyContent: 'center', paddingVertical: space.sm, borderBottomWidth: hairline, borderBottomColor: color.line },
   suggestionText: { ...type.body, color: color.ink },
   suggestionSub: { ...type.small, color: color.mute },
   suggestionWrap: { flexDirection: 'row', alignItems: 'center' },
   suggestionMain: { flex: 1 },
-  saveAction: { ...type.small, color: color.mute, paddingHorizontal: space.sm, paddingVertical: space.md },
+  saveBtn: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },   // 터치 영역 44pt
+  saveAction: { ...type.small, color: color.mute, paddingHorizontal: space.sm },
   savedRow: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: hairline, borderBottomColor: color.line },
   savedLabel: { ...type.label, color: color.saving, width: 44 },
   recents: { marginTop: space.xl },
