@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { color, hairline, space, type } from '../design/tokens';
+import { color, hairline, type } from '../design/tokens';
 
 type Props = {
   label: string;
@@ -49,5 +49,6 @@ const styles = StyleSheet.create({
   },
   rowFocused: { borderBottomColor: color.ink },
   label: { ...type.label, color: color.mute, width: 44 },
-  input: { ...type.body, flex: 1, color: color.ink, paddingVertical: space.md },
+  // placeholder 는 줄 높이를 따로 그려서 윗부분이 잘릴 수 있어, 줄 높이 대신 고정 높이로 가운데 맞춘다
+  input: { fontFamily: type.body.fontFamily, fontSize: type.body.fontSize, flex: 1, height: 56, color: color.ink, paddingVertical: 0, textAlignVertical: 'center' },
 });

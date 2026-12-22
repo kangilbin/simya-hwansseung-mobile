@@ -32,7 +32,10 @@ export function RouteSearchScreen() {
   const [focus, setFocus] = useState<Field | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<SearchResponse | null>(null);
+  // 결과는 어떤 출발·도착에 대한 것인지 함께 저장한다
+  const [found, setFound] = useState<{ origin: Place; dest: Place; data: SearchResponse } | null>(null);
+  // 출발·도착이 바뀌면 이전 결과는 다른 구간의 값이라 보여주지 않는다(검색을 눌러야 다시 나온다)
+  const result = found !== null && found.origin === origin && found.dest === dest ? found.data : null;
   const [mapIndex, setMapIndex] = useState<number | null>(null);   // 지도에서 처음 강조할 옵션(null 이면 지도 닫힘)
   const closeMap = useCallback(() => setMapIndex(null), []);
 
@@ -121,10 +124,10 @@ export function RouteSearchScreen() {
     setLoading(true);
     setError(null);
     try {
-      setResult(await searchRoutes(origin, dest));
+      setFound({ origin, dest, data: await searchRoutes(origin, dest) });
       addRecent({ origin, dest });
     } catch (e) {
-      setResult(null);
+      setFound(null);
       setError(e instanceof Error ? e.message : '경로를 불러오지 못했어요');
     } finally {
       setLoading(false);
