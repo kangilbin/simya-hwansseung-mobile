@@ -221,7 +221,7 @@ export function RouteSearchScreen() {
       {tab === 'map' ? (
         <View style={[styles.mapTab, { bottom: TAB_HEIGHT + insets.bottom }]}>
           {result !== null && origin !== null && dest !== null ? (
-            <RouteResult options={result.options} nightSurcharge={result.night_surcharge} origin={origin} dest={dest} onCallTaxi={callTaxi} />
+            <RouteResult options={result.options} nightSurcharge={result.night_surcharge} origin={origin} dest={dest} onCallTaxi={callTaxi} onRetry={search} retrying={loading} />
           ) : (
             <BaseMap />
           )}

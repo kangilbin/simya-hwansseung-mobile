@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -27,6 +27,8 @@ type Props = {
   origin: Place;
   dest: Place;
   onCallTaxi: (o: RouteOption) => void;
+  onRetry: () => void;   // 택시 도로 경로를 못 받았을 때 다시 불러온다
+  retrying: boolean;
 };
 
 type LatLng = { latitude: number; longitude: number };
@@ -38,6 +40,8 @@ type Focus = { at: LatLng; label: string };
 
 const DOT = 14;
 const MODE_ICON = 20;   // 구간 배지 왼쪽에 따로 놓는 수단 아이콘(걷기·버스·지하철·택시). 배지 안에 넣지 않는다
+/** 택시를 타는 구간인데 네이버 길찾기 경로를 못 받은 경우(서버가 path 를 비워 보낸다). 직선을 도로처럼 그리지 않는다. */
+const roadMissing = (o: RouteOption) => !o.taxi.walk && !(o.taxi.path && o.taxi.path.length > 1);
 const tintOf = (leg: BusLeg) => transitColor(leg.mode, leg.route_name);   // 지하철은 호선 색, 버스는 기본 파랑
 const ll = (lat: number, lng: number): LatLng => ({ latitude: lat, longitude: lng });
 const toLatLngs = (path: [number, number][]) => path.map(([la, lo]) => ll(la, lo));
@@ -92,7 +96,7 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
   const end = ll(dest.lat, dest.lng);
   const pins: Pin[] = [{ key: 's', at: start, label: '출발', kind: 'start' }];
   const lines: Line[] = [];
-  const taxiCoords = (from: LatLng) => (taxi.path && taxi.path.length > 1 ? toLatLngs(taxi.path) : [from, end]);
+  const noRoad = roadMissing(option);
   if (bus) {
     const board = ll(bus.board_lat, bus.board_lng);
     lines.push({ key: 'w1', coords: [start, board], mode: 'walk', tint: route.walk });
@@ -109,13 +113,14 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
       last = bus2;
     }
     const alight = ll(last.alight_lat, last.alight_lng);
-    lines.push({ key: 'last', coords: taxi.walk ? [alight, end] : taxiCoords(alight), mode: taxi.walk ? 'walk' : 'taxi', tint: taxi.walk ? route.walk : route.taxi });
+    if (taxi.walk) lines.push({ key: 'last', coords: [alight, end], mode: 'walk', tint: route.walk });
+    else if (!noRoad) lines.push({ key: 'last', coords: toLatLngs(taxi.path ?? []), mode: 'taxi', tint: route.taxi });
     pins.push({ key: 'a', at: alight, label: taxi.walk ? '하차' : '하차 · 택시', kind: 'alight' });
   } else {
-    lines.push({ key: 'taxi', coords: taxiCoords(start), mode: 'taxi', tint: route.taxi });
+    if (!noRoad) lines.push({ key: 'taxi', coords: toLatLngs(taxi.path ?? []), mode: 'taxi', tint: route.taxi });
   }
   pins.push({ key: 'e', at: end, label: '도착', kind: 'end' });
-  const all = lines.flatMap((l) => l.coords);
+  const all = [...lines.flatMap((l) => l.coords), ...pins.map((p) => p.at)];   // 선이 없어도 출발·도착이 화면에 들어오게
   return { pins: mergeNearby(pins), lines, region: regionFor(all) };
 }
 
@@ -167,7 +172,7 @@ function Leg({ mode, tone, icon, children, badge }: { mode: Mode; tone?: string;
   );
 }
 
-export const RouteResult = memo(function RouteResult({ options, nightSurcharge, origin, dest, onCallTaxi }: Props) {
+export const RouteResult = memo(function RouteResult({ options, nightSurcharge, origin, dest, onCallTaxi, onRetry, retrying }: Props) {
   const insets = useSafeAreaInsets();
   const { height: winH } = useWindowDimensions();
   // 지도 탭 영역의 높이(화면 - 하단 탭). 시트는 이 안에서 세 단계로 멈춘다: 접힘 / 중간 / 펼침
@@ -393,11 +398,11 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
                   </Text>
                 </Leg>
               ) : (
-                <TaxiLeg option={option} onCall={call} />
+                <TaxiLeg option={option} onCall={call} onRetry={onRetry} retrying={retrying} />
               )}
             </>
           ) : (
-            <TaxiLeg option={option} onCall={call} />
+            <TaxiLeg option={option} onCall={call} onRetry={onRetry} retrying={retrying} />
           )}
           <Stop title={dest.name || '도착'} sub="도착" at={end} mode="taxi" strong last onFocus={focusOn} />
           <Text style={styles.foot}>
@@ -444,13 +449,29 @@ function TransitBlock({ leg, onFocus }: { leg: BusLeg; onFocus: (at: LatLng, lab
   );
 }
 
-function TaxiLeg({ option, onCall }: { option: RouteOption; onCall: () => void }) {
+function TaxiLeg({ option, onCall, onRetry, retrying }: { option: RouteOption; onCall: () => void; onRetry: () => void; retrying: boolean }) {
   const { taxi } = option;
   return (
     <Leg mode="taxi" icon="local-taxi" badge={`${MODE_LABEL.taxi} ${formatWon(taxi.fare)}`}>
       <Text style={styles.legText}>
         {Math.round(taxi.distance_m / 100) / 10}km · 약 {formatMinutes(taxi.minutes)}
       </Text>
+      {roadMissing(option) ? (
+        <View style={styles.notice} accessibilityLiveRegion="polite">
+          <Text style={styles.noticeText}>정확한 경로를 불러오지 못했어요</Text>
+          <Pressable
+            onPress={onRetry}
+            disabled={retrying}
+            style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="택시 경로 새로고침"
+            accessibilityState={{ disabled: retrying, busy: retrying }}
+          >
+            {retrying ? <ActivityIndicator size="small" color={color.ink} /> : <MaterialIcons name="refresh" size={20} color={color.ink} accessible={false} />}
+            <Text style={styles.retryText}>새로고침</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <Pressable onPress={onCall} style={({ pressed }) => [styles.cta, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="카카오 T 호출">
         <Text style={styles.ctaText}>카카오 T로 택시 부르기</Text>
       </Pressable>
@@ -508,6 +529,10 @@ const styles = StyleSheet.create({
   altChipText: { ...type.label, color: route.bus },
   toggle: { minHeight: 44, justifyContent: 'center' },
   toggleText: { ...type.small, fontFamily: font.medium, color: color.ink, textDecorationLine: 'underline' },
+  notice: { marginTop: space.sm, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  noticeText: { ...type.small, color: color.sub, flexShrink: 1 },
+  retry: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.sm },
+  retryText: { ...type.body, color: color.ink },
   cta: { marginTop: space.sm, minHeight: 48, alignSelf: 'stretch', borderRadius: 24, borderWidth: hairline, borderColor: color.ink, alignItems: 'center', justifyContent: 'center' },
   ctaText: { ...type.body, color: color.ink },
   foot: { ...type.small, color: color.mute, marginTop: space.md },
