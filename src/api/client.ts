@@ -20,10 +20,10 @@ export async function searchRoutes(origin: Place, destination: Place): Promise<S
 
 export type LiveArrival = { live: boolean; sec1: number | null; sec2: number | null; note: string };
 
-/** 서울 버스 한 노선의 지금 도착(초). 실패하면 null(화면은 직전 값으로 계속 센다). */
-export async function fetchArrival(stopId: string, routeId: string): Promise<LiveArrival | null> {
+/** 버스·지하철 한 노선의 지금 도착(초). 지하철은 alightId 가 필요하다. 실패하면 null(화면은 직전 값으로 계속 센다). */
+export async function fetchArrival(stopId: string, routeId: string, alightId = ''): Promise<LiveArrival | null> {
   try {
-    const q = new URLSearchParams({ stop_id: stopId, route_id: routeId });
+    const q = new URLSearchParams({ stop_id: stopId, route_id: routeId, alight_id: alightId });
     const res = await fetch(`${API_BASE}/v1/stops/arrival?${q}`);
     return res.ok ? await res.json() : null;
   } catch {

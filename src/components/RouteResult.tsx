@@ -21,7 +21,7 @@ import { BASE_MAP_PROPS } from './mapProps';
 import { TAB_HEIGHT } from './TabBar';
 import { onColor, transitColor } from '../design/lineColors';
 import { MyLocationMarker, useMyLocation } from './MyLocation';
-import { countdownSecs, fallbackText, type Polled } from '../logic/arrival';
+import { countdownSecs, fallbackText, timetableSecs, type Polled } from '../logic/arrival';
 import { Eta, useRemaining } from './Countdown';
 import { ScheduleSheet } from './ScheduleSheet';
 
@@ -432,7 +432,7 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
 /** 배지 옆에 줄어드는 카운트다운으로 보여줄 남은 초들(첫 차량, 다음 차량). 지하철은 시간표, 서울 버스는 실시간. 환승 후 구간은 보여주지 않는다. */
 type TransitProps = { leg: BusLeg; later?: boolean; onFocus: (at: LatLng, label: string) => void };
 
-/** 서울 버스는 30초마다 도착 정보를 다시 받아 카운트다운을 바로잡는다. 새 값이 오면(남은 초가 바뀌면) 안쪽 컴포넌트가 처음부터 다시 센다. */
+/** 실시간 도착이 있는 구간은 30초마다 도착 정보를 다시 받아 카운트다운을 바로잡는다. 새 값이 오면(남은 초가 바뀌면) 안쪽 컴포넌트가 처음부터 다시 센다. */
 function TransitBlock({ leg, later = false, onFocus }: TransitProps) {
   // 열린 시간표 시트·펼친 경유 정류장은 도착 값이 바뀌어 안쪽이 다시 시작해도 유지돼야 하므로 여기서 들고 있는다
   const [showStops, setShowStops] = useState(false);
@@ -443,8 +443,8 @@ function TransitBlock({ leg, later = false, onFocus }: TransitProps) {
     if (!pollable) return;
     let alive = true;
     const id = setInterval(async () => {
-      const a = await fetchArrival(leg.board_stop_id!, leg.route_id!);
-      if (alive && a?.live) setPolled({ leg, sec1: a.sec1, sec2: a.sec2 });
+      const a = await fetchArrival(leg.board_stop_id!, leg.route_id!, leg.alight_stop_id);
+      if (alive && a?.live) setPolled({ leg, sec1: a.sec1, sec2: a.sec2, note: a.note });
     }, 30_000);
     return () => {
       alive = false;
@@ -453,23 +453,37 @@ function TransitBlock({ leg, later = false, onFocus }: TransitProps) {
   }, [leg, pollable]);
   const secs = countdownSecs(leg, later, polled);
   return (
-    <TransitInner
-      key={secs.join(',')} leg={leg} later={later} secs={secs} onFocus={onFocus}
-      showStops={showStops} setShowStops={setShowStops} showTable={showTable} setShowTable={setShowTable}
-    />
+    <>
+      <TransitInner
+        key={secs.join(',')} leg={leg} later={later} secs={secs} note={fallbackText(leg, later, polled)} onFocus={onFocus}
+        showStops={showStops} setShowStops={setShowStops} showTable={showTable} setShowTable={setShowTable}
+      />
+      {/* 지하철 시간표 창은 실시간 값과 따로 센다. 새 검색 결과(시간표 값이 달라짐)가 오면 다시 시작한다 */}
+      {leg.mode === 'subway' ? (
+        <SubwaySheet key={`${leg.route_id}-${leg.eta_sec}-${leg.next_times?.join()}`} leg={leg} later={later} visible={showTable} onClose={() => setShowTable(false)} />
+      ) : null}
+    </>
   );
 }
 
+function SubwaySheet({ leg, later, visible, onClose }: { leg: BusLeg; later: boolean; visible: boolean; onClose: () => void }) {
+  const [since] = useState(() => Date.now());
+  const lefts = useRemaining(timetableSecs(leg, later), since);
+  return <ScheduleSheet leg={leg} tone={tintOf(leg)} later={later} lefts={lefts} visible={visible} onClose={onClose} />;
+}
+
 type TransitInnerProps = TransitProps & {
-  later: boolean; secs: number[];
+  later: boolean; secs: number[]; note: string;
   showStops: boolean; setShowStops: (v: boolean | ((p: boolean) => boolean)) => void;
   showTable: boolean; setShowTable: (v: boolean) => void;
 };
 
-function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, showTable, setShowTable }: TransitInnerProps) {
+function TransitInner({ leg, later, secs, note, onFocus, showStops, setShowStops, showTable, setShowTable }: TransitInnerProps) {
   const tone = tintOf(leg);
   const lefts = useRemaining(secs);        // 지나간 차는 0 이하라 걸러서 다음 차로 넘어간다
   const coming = lefts.filter((s) => s > 0);
+  // 지하철 남은 시간(또는 도착 문구)이 어디서 온 값인지
+  const source = leg.mode !== 'subway' || later ? '' : leg.live ? '실시간' : secs.length > 0 ? '시간표 기준' : '';
   return (
     <>
       <Stop title={leg.board} sub={`${leg.route_name} 승차${leg.direction ? ` · ${leg.direction} 방면` : ''}`} at={ll(leg.board_lat, leg.board_lng)} mode="bus" tone={tone} strong onFocus={onFocus} />
@@ -482,6 +496,7 @@ function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, show
               ) : (
                 <>
                   <Eta sec={coming[0]} />
+                  {source ? <Text style={styles.source}>{`  ${source}`}</Text> : null}
                   {leg.live && coming[1] ? <Text style={styles.countdownNext}>{'  다음 '}<Eta sec={coming[1]} /></Text> : null}
                 </>
               )}
@@ -493,7 +508,9 @@ function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, show
           {leg.stops}개 정류장 · {formatMinutes(leg.minutes)}{leg.interval_min ? ` · 배차 간격 약 ${leg.interval_min}분` : ''}
         </Text>
         <View style={styles.arrivalRow}>
-          {secs.length === 0 && fallbackText(leg, later) ? <Text style={styles.arrival}>{fallbackText(leg, later)}</Text> : <View />}
+          {secs.length === 0 && note ? (
+            <Text style={styles.arrival}>{note}{source ? <Text style={styles.source}>{`  ${source}`}</Text> : null}</Text>
+          ) : <View />}
           <Pressable
             onPress={() => setShowTable(true)}
             style={({ pressed }) => [styles.tableBtn, pressed && styles.pressed]}
@@ -505,7 +522,7 @@ function TransitInner({ leg, later, secs, onFocus, showStops, setShowStops, show
             <Text style={styles.tableBtnText}>시간표</Text>
           </Pressable>
         </View>
-        <ScheduleSheet leg={leg} tone={tone} later={later} lefts={lefts} visible={showTable} onClose={() => setShowTable(false)} />
+        {leg.mode === 'subway' ? null : <ScheduleSheet leg={leg} tone={tone} later={later} lefts={lefts} visible={showTable} onClose={() => setShowTable(false)} />}
         {leg.alt_routes.length > 0 ? (
           <View style={styles.alts} accessibilityLabel={`같은 구간 다른 버스 ${leg.alt_routes.join(', ')}`}>
             <Text style={styles.altLabel}>같은 구간 다른 버스</Text>
@@ -606,6 +623,7 @@ const styles = StyleSheet.create({
   arrival: { ...type.small, color: color.sub, flexShrink: 1 },
   countdown: { ...type.label, flexShrink: 1 },
   countdownNext: { color: color.sub },
+  source: { ...type.small, fontSize: 12, color: color.sub },
   tableBtn: { minHeight: 32, borderWidth: 1, borderColor: color.sub, borderRadius: 16, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
   tableBtnText: { ...type.small, fontFamily: font.medium, color: color.ink },
   legText: { ...type.small, color: color.sub, marginTop: space.xs },

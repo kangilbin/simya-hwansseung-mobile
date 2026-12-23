@@ -1,4 +1,3 @@
-import { MaterialIcons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BusLeg } from '../api/types';
@@ -28,7 +27,7 @@ export function ScheduleSheet({ leg, tone, later, lefts, visible, onClose }: Pro
           <Text style={styles.title}>{leg.board}</Text>
           <Text style={styles.sub}>{leg.route_name}{leg.direction ? ` · ${leg.direction} 방면` : ''}</Text>
 
-          {leg.live ? (
+          {leg.live && leg.mode !== 'subway' ? (
             <View style={styles.block}>
               <Text style={styles.blockLabel}>실시간 도착 · 지금 기준</Text>
               {coming.length === 0 ? (
@@ -88,13 +87,6 @@ export function ScheduleSheet({ leg, tone, later, lefts, visible, onClose }: Pro
             ) : null}
           </View>
 
-          <View style={styles.note}>
-            <MaterialIcons name="info-outline" size={16} color={color.sub} accessible={false} />
-            <Text style={styles.noteText}>
-              {timetable ? (leg.day_type === 'weekend' ? '주말·공휴일 시간표 기준이에요. 지연에 따라 다를 수 있어요.' : '평일 시간표 기준이에요. 주말·공휴일, 지연에 따라 다를 수 있어요.') : leg.live ? '지금 버스 위치로 계산한 값이라 교통 상황에 따라 달라질 수 있어요.' : '평균 배차 간격 기준이에요. 실제 도착 시각과 다를 수 있어요.'}
-            </Text>
-          </View>
-
           <Pressable onPress={onClose} style={({ pressed }) => [styles.close, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="닫기">
             <Text style={styles.closeText}>닫기</Text>
           </Pressable>
@@ -124,8 +116,6 @@ const styles = StyleSheet.create({
   facts: { flexDirection: 'row', gap: space.lg, marginTop: space.lg },
   fact: { gap: space.xs },
   factValue: { ...type.price, color: color.ink, fontVariant: ['tabular-nums'] },
-  note: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xs, marginTop: space.lg },
-  noteText: { ...type.small, color: color.sub, flex: 1 },
   close: { marginTop: space.lg, minHeight: 48, borderRadius: 24, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center' },
   closeText: { ...type.body, color: color.inkInverse },
   pressed: { opacity: 0.7 },

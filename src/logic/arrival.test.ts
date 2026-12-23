@@ -1,5 +1,5 @@
 import type { BusLeg } from '../api/types';
-import { countdownSecs, etaLabel, fallbackText, hhmmToMin } from './arrival';
+import { countdownSecs, etaLabel, fallbackText, hhmmToMin, stationNote, timetableSecs } from './arrival';
 
 const leg = (over: Partial<BusLeg> = {}): BusLeg =>
   ({ route_name: '2호선', mode: 'subway', board: '역', alight: '끝', stops: 3, minutes: 5, fare: 1550, walk_m: 100,
@@ -50,4 +50,15 @@ describe('fallbackText', () => {
     expect(fallbackText(leg({ mode: 'bus', interval_min: 11, last_time: '00:58' }))).toBe('막차 00:58');
     expect(fallbackText(leg({ mode: 'bus', interval_min: 11 }))).toBe('');
   });
+});
+
+describe('지하철 실시간', () => {
+  const l = leg({ live: true, live_sec1: null, live_note: '[3]번째 전역 (공덕)', schedule_kind: 'timetable', eta_sec: 90, next_times: ['23:38'] });
+  it('남은 초가 없으면 문구를 다듬어 보여준다(다시 받은 문구 우선)', () => {
+    expect(countdownSecs(l, false, null)).toEqual([]);
+    expect(fallbackText(l)).toBe('3번째 전 역 · 공덕');
+    expect(fallbackText(l, false, { leg: l, sec1: null, sec2: null, note: '전역 도착' })).toBe('전역 도착');
+    expect(stationNote('서울 도착')).toBe('서울 도착');
+  });
+  it('실시간이어도 시간표 창은 시간표 남은 초를 쓴다', () => expect(timetableSecs(l, false)).toEqual([90]));
 });

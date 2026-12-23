@@ -40,7 +40,8 @@ export type BusLeg = {
   /** 실시간 도착을 다시 받을 때 쓰는 승차 정류소·노선 ID */
   board_stop_id?: string;
   route_id?: string;
-  /** 서울 버스 실시간 도착(지금 기준). 못 받으면 live=false 이고 배차 간격으로 안내한다 */
+  alight_stop_id?: string;
+  /** 서울·경기 버스, 지하철 실시간 도착(지금 기준). 못 받으면 live=false 이고 버스는 배차 간격, 지하철은 시간표로 안내한다 */
   live?: boolean;
   live_sec1?: number | null;
   live_sec2?: number | null;
