@@ -158,7 +158,7 @@ export function RouteSearchScreen() {
     <View style={styles.root}>
       <ScrollView
       style={styles.scroll}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + TAB_HEIGHT + space.xxl }]}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + TAB_HEIGHT + space.md }]}
       keyboardShouldPersistTaps="handled"
     >
       <View style={styles.topbar}>
@@ -216,6 +216,8 @@ export function RouteSearchScreen() {
           <Text style={styles.clear}>저장한 정보 지우기</Text>
         </PressableScale>
       ) : null}
+
+      <Text style={styles.region}>서울·경기 제공</Text>
       </ScrollView>
       {/* 스크롤된 내용이 상태바(시계·배터리) 뒤로 겹쳐 보이지 않도록 상단 안전영역을 가린다 */}
       {tab === 'map' ? (
@@ -315,7 +317,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   mapTab: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 20, elevation: 20 },
   statusCover: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: color.paper },
-  content: { paddingHorizontal: space.lg },
+  content: { paddingHorizontal: space.lg, flexGrow: 1 },
   topbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   savedWrap: { flexDirection: 'row', alignItems: 'center' },
   removeBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
@@ -340,5 +342,7 @@ const styles = StyleSheet.create({
   search: { marginTop: space.lg, height: 56, borderRadius: 28, backgroundColor: color.ink, alignItems: 'center', justifyContent: 'center' },
   searchText: { ...type.body, color: color.inkInverse },
   error: { ...type.small, color: color.sub, marginTop: space.md },
+  // marginTop 'auto': 내용이 짧으면 탭 바 바로 위에, 길면 내용 끝에 붙는다
+  region: { ...type.small, color: color.sub, textAlign: 'center', marginTop: 'auto', paddingTop: space.lg },
   eyebrow: { ...type.label, color: color.mute, marginBottom: space.sm },
 });
