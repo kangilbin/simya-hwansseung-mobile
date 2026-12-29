@@ -62,8 +62,11 @@ const MODE_LABEL: Record<Mode, string> = { bus: '버스', taxi: '택시', walk: 
 const approxMeters = (a: LatLng, b: LatLng) =>
   Math.hypot((a.latitude - b.latitude) * 111_000, (a.longitude - b.longitude) * 88_000);
 
+const MERGE_M = 350;       // 핀을 합치는 최소 거리
+const MERGE_RATIO = 0.07;  // 화면에 담기는 대각선 길이에 대한 비율
+
 /** 가까운 지점의 라벨이 서로 가리지 않도록 하나로 합친다 */
-function mergeNearby(pins: Pin[], meters = 350): Pin[] {
+function mergeNearby(pins: Pin[], meters: number): Pin[] {
   const out: Pin[] = [];
   for (const p of pins) {
     const prev = out[out.length - 1];
@@ -101,6 +104,12 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
   const pins: Pin[] = [{ key: 's', at: start, label: '출발', kind: 'start' }];
   const lines: Line[] = [];
   const noRoad = roadMissing(option);
+  // 지도가 넓게 잡힐수록 라벨이 겹치므로, 핀을 합치는 거리를 화면에 담기는 범위에 비례해 늘린다
+  const shown = [start, end, ...(bus ? toLatLngs(bus.path) : []), ...(bus2 ? toLatLngs(bus2.path) : [])];
+  const mergeM = Math.max(MERGE_M, approxMeters(
+    ll(Math.min(...shown.map((p) => p.latitude)), Math.min(...shown.map((p) => p.longitude))),
+    ll(Math.max(...shown.map((p) => p.latitude)), Math.max(...shown.map((p) => p.longitude))),
+  ) * MERGE_RATIO);
   if (bus) {
     const board = ll(bus.board_lat, bus.board_lng);
     lines.push({ key: 'w1', coords: [start, board], mode: 'walk', tint: route.walk });
@@ -112,8 +121,12 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
       const board2 = ll(bus2.board_lat, bus2.board_lng);
       lines.push({ key: 'w2', coords: [mid, board2], mode: 'walk', tint: route.walk });
       lines.push({ key: 'bus2', coords: toLatLngs(bus2.path), mode: 'bus', tint: tintOf(bus2) });
-      pins.push({ key: 'm', at: mid, label: `환승 · ${bus2.route_name}`, kind: 'board' });
-      pins.push({ key: 'b2', at: board2, label: `${bus2.route_name} 승차`, kind: 'board' });
+      // 내린 곳과 갈아타는 곳이 가까우면 핀 하나만 둔다(둘 다 두면 합쳐질 때 노선 이름이 두 번 나온다)
+      if (approxMeters(mid, board2) < mergeM) pins.push({ key: 'm', at: board2, label: `환승 · ${bus2.route_name}`, kind: 'board' });
+      else {
+        pins.push({ key: 'm', at: mid, label: `환승 · ${bus2.route_name}`, kind: 'board' });
+        pins.push({ key: 'b2', at: board2, label: `${bus2.route_name} 승차`, kind: 'board' });
+      }
       last = bus2;
     }
     const alight = ll(last.alight_lat, last.alight_lng);
@@ -127,7 +140,7 @@ function geoFor(option: RouteOption, origin: Place, dest: Place) {
   }
   pins.push({ key: 'e', at: end, label: '도착', kind: 'end' });
   const all = [...lines.flatMap((l) => l.coords), ...pins.map((p) => p.at)];   // 선이 없어도 출발·도착이 화면에 들어오게
-  return { pins: mergeNearby(pins), lines, region: regionFor(all) };
+  return { pins: mergeNearby(pins, mergeM), lines, region: regionFor(all) };
 }
 
 function Shape({ kind }: { kind: Pin['kind'] }) {
@@ -524,8 +537,8 @@ function TransitInner({ leg, later, secs, note, onFocus, showStops, setShowStops
         </View>
         {leg.mode === 'subway' ? null : <ScheduleSheet leg={leg} tone={tone} later={later} lefts={lefts} visible={showTable} onClose={() => setShowTable(false)} />}
         {leg.alt_routes.length > 0 ? (
-          <View style={styles.alts} accessibilityLabel={`같은 구간 다른 버스 ${leg.alt_routes.join(', ')}`}>
-            <Text style={styles.altLabel}>같은 구간 다른 버스</Text>
+          <View style={styles.alts} accessibilityLabel={`같은 구간 다른 노선 ${leg.alt_routes.join(', ')}`}>
+            <Text style={styles.altLabel}>같은 구간 다른 노선</Text>
             {leg.alt_routes.map((n) => (
               <View key={n} style={styles.altChip}>
                 <Text style={styles.altChipText}>{n}</Text>
