@@ -373,7 +373,7 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
                 <Text style={[styles.segLabel, on && styles.segLabelOn]}>{label}</Text>
                 <Text style={[styles.segPrice, !on && styles.segMuted]}>{formatWon(o.total_fare)}</Text>
                 <Text style={[styles.segTime, !on && styles.segMuted]}>{formatMinutes(o.total_minutes)}</Text>
-                {o.saved > 0 ? <Text style={styles.segSaving}>{formatWon(o.saved)} 아껴요</Text> : null}
+                {o.saved > 0 ? <Text style={styles.segSaving}>택시보다 {formatWon(o.saved)} 절약</Text> : null}
               </Pressable>
             );
           })}
