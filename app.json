@@ -40,6 +40,12 @@
           "backgroundColor": "#F6F5F1"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d7a9dd4d-c1fe-48b1-98b5-42b7c5db08a0"
+      }
+    },
+    "owner": "babambe"
   }
 }
