@@ -431,9 +431,12 @@ export const RouteResult = memo(function RouteResult({ options, nightSurcharge, 
             <TaxiLeg option={option} onCall={call} onRetry={onRetry} retrying={retrying} />
           )}
           <Stop title={dest.name || '도착'} sub="도착" at={end} mode="taxi" strong last onFocus={focusOn} />
-          <Text style={styles.foot}>
-            {nightSurcharge > 1 ? `심야 할증 ${Math.round((nightSurcharge - 1) * 100)}% 적용 · ` : ''}요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.
-          </Text>
+          {/* 길찾기 API 요금을 받으면 안내가 필요 없다. 직접 추정했을 때만 알린다 */}
+          {!walkOnly && !taxi.exact ? (
+            <Text style={styles.foot}>
+              {nightSurcharge > 1 ? `심야 할증 ${Math.round((nightSurcharge - 1) * 100)}% 적용 · ` : ''}택시 요금은 거리·시간대로 추정한 값이라 실제와 다를 수 있습니다.
+            </Text>
+          ) : null}
         </ScrollView>
         </View>
         </GestureDetector>
